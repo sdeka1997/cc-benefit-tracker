@@ -5,6 +5,7 @@ import { HeaderStats } from './components/HeaderStats';
 import { NavigationTabs } from './components/NavigationTabs';
 import { ProfileView } from './components/ProfileView';
 import { AddCardModal } from './components/AddCardModal';
+import { TransferPartners } from './components/TransferPartners';
 import { useCreditCards } from './hooks/useCreditCards';
 import { useCloudSync } from './hooks/useCloudSync';
 import { calculateDashboardStats } from './utils/statsUtils';
@@ -64,6 +65,15 @@ function App() {
     window.location.hash = activeTab;
   }, [activeTab]);
 
+  useEffect(() => {
+    const onHashChange = () => {
+      const tab = window.location.hash.slice(1) as TabType;
+      if (Object.values(TABS).some(value => value === tab)) setActiveTab(tab);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const toggleGroup = (group: string) => {
     setCollapsedGroups(prev => ({ ...prev, [group]: !prev[group] }));
   };
@@ -86,7 +96,7 @@ function App() {
     return {};
   }, [activeTab, cards]);
 
-  if (!user && syncStatus !== 'loading') {
+  if (!user && syncStatus !== 'loading' && activeTab !== TABS.TRANSFERS) {
     return (
       <div className="app-container" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '80vh', textAlign: 'center' }}>
         <CardIcon size={64} color="var(--primary)" style={{ marginBottom: '1.5rem' }} />
@@ -104,6 +114,9 @@ function App() {
           </svg>
           Sign in with Google
         </button>
+        <button className="btn btn-outline" style={{ marginTop: '1rem' }} onClick={() => setActiveTab(TABS.TRANSFERS)}>
+          Explore transfer partners
+        </button>
         <div style={{ marginTop: '2rem', fontSize: '0.75rem', color: 'var(--text-muted)', opacity: 0.5 }}>
           v1.0
         </div>
@@ -111,7 +124,7 @@ function App() {
     );
   }
 
-  if (syncStatus === 'loading' && !user) {
+  if (syncStatus === 'loading' && !user && activeTab !== TABS.TRANSFERS) {
     return (
       <div className="app-container" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '80vh' }}>
         <RefreshCw size={48} className="spin" color="var(--primary)" />
@@ -121,6 +134,9 @@ function App() {
   }
 
   const renderContent = () => {
+    if (activeTab === TABS.TRANSFERS) {
+      return <TransferPartners cards={user ? cards : []} signedIn={Boolean(user)} />;
+    }
     if (activeTab === TABS.PROFILE) {
       return (
         <ProfileView 
@@ -199,12 +215,13 @@ function App() {
               </button>
             </div>
           )}
+          {!user && <button className="btn btn-outline" onClick={loginWithGoogle}>Sign in</button>}
         </div>
       </header>
 
       <NavigationTabs activeTab={activeTab} setActiveTab={setActiveTab} />
 
-      {activeTab !== TABS.PROFILE && (
+      {activeTab !== TABS.PROFILE && activeTab !== TABS.TRANSFERS && (
         <HeaderStats 
           lifetimeSavings={stats.lifetimeSavings}
           availableToday={stats.availableToday}

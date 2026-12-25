@@ -18,6 +18,9 @@ March has a different clock than one you opened in September.
 - **Prepopulated card library** so adding a card doesn't mean entering fifteen benefits by hand.
 - **Annual fee tracking** against the account anniversary, alongside the benefits it pays for.
 - **Lifetime savings** — what you've actually pulled out of the cards you carry.
+- **Transfer partner explorer** — compare six US rewards programs, calculate transfer amounts,
+  choose card-specific rates, and inspect source links and scheduled changes. Available without
+  signing in; saved cards can filter the guide after sign-in.
 
 ## Built with
 
@@ -35,5 +38,13 @@ upstream, existing user data is migrated rather than orphaned.
 npm install
 npm run dev
 ```
+
+Open `http://localhost:5173/cc-benefit-tracker/#transfers` for the transfer explorer.
+`npm test` runs the transfer calculation and data checks (Node 22.18+).
+
+Transfer research, evidence, and design notes are in [docs/transfer-partners-research.md](docs/transfer-partners-research.md).
+The catalog is maintained in `src/data/transferPartners.ts`. Its verification date is independent
+of the date used to preview scheduled rates; it is not a live feed. Partner-specific increments
+that have not been verified are left unknown instead of being guessed by the reverse calculator.
 
 The Firebase web config is checked in, so there's nothing to configure locally.

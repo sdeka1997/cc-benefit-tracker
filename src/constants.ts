@@ -75,6 +75,7 @@ export const TABS = {
   EXPIRING: 'expiring',
   CATEGORY: 'category',
   CARDS: 'cards',
+  TRANSFERS: 'transfers',
   PROFILE: 'profile',
 } as const;
 
