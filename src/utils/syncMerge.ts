@@ -1,7 +1,7 @@
 import type { CreditCard, UserSettings } from '../types/index';
 import { canonicalJson } from './structuralData';
 import { normalizeCard } from './migrationUtils';
-import { validateBenefitUsage } from './usageValidation';
+import { validateUsageChanges } from './usageValidation';
 
 export interface SyncState { cards: CreditCard[]; settings: UserSettings; }
 export class SyncConflictError extends Error {
@@ -60,12 +60,8 @@ function assertNewUsages(before: CreditCard[], after: CreditCard[]): void {
     const card = normalizeCard(raw);
     for (const benefit of card.benefits ?? []) {
       const old = before.find(item => item.id === card.id)?.benefits.find(item => item.id === benefit.id);
-      const previous = new Map((old?.usages ?? []).map(usage => [usage.id, usage]));
-      const added = benefit.usages.filter(usage => !equal(previous.get(usage.id), usage));
-      if (!added.length) continue;
-      let checked = { ...benefit, usages: benefit.usages.filter(usage => !added.some(item => item.id === usage.id)) };
       try {
-        for (const usage of added) { validateBenefitUsage(card, checked, usage.amount, usage.date); checked = { ...checked, usages: [...checked.usages, usage] }; }
+        validateUsageChanges(card, old, benefit);
       } catch {
         throw new SyncConflictError([`wallet.cards[${card.id}].benefits[${benefit.id}].usages`]);
       }

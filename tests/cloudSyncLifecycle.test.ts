@@ -264,3 +264,97 @@ test('a preference-storage failure reports an error without changing the visible
     assert.equal(cloud.remote.settings.showGlobalExpiryDate, true);
   } finally { await unmount(); }
 });
+
+test('a missing device wallet cannot be interpreted as deleting all cloud accounts', async () => {
+  const base = state(); seed(base);
+  storage.removeItem(cardsKey);
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  try {
+    await settle();
+    assert.deepEqual(cloud.remote.cards, base.cards);
+    assert.deepEqual(api.wallet.storedCards, base.cards);
+    assert.equal(cloud.transactions, 0);
+  } finally { await unmount(); }
+});
+
+test('an explicitly saved empty wallet still syncs an intentional last-card deletion', async () => {
+  const base = state(); seed(base);
+  storage.setItem(cardsKey, '[]');
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  try {
+    await settle();
+    assert.deepEqual(cloud.remote.cards, []);
+    assert.equal(cloud.transactions, 1);
+  } finally { await unmount(); }
+});
+
+test('a listener echo of the first save cannot conflict with the next nickname edit', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base, true), unmount = await mount(cloud.transport);
+  const edit = (nickname: string) => api.wallet.updateCardDetails('account', { nickname, rewardProgram: '', earningRates: [], notes: '' });
+  try {
+    cloud.hold();
+    await act(async () => edit('First'));
+    await settle();
+    await act(async () => edit('Second'));
+    await act(async () => cloud.release());
+    assert.equal(api.sync.conflict, null);
+    await settle();
+    assert.equal(cloud.remote.cards[0].details?.nickname, 'Second');
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { cloud.release(); await unmount(); }
+});
+
+test('a different tab switching owners cannot associate this tab’s old wallet with the new owner', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base);
+  let auth!: (user: User) => void;
+  cloud.transport.observeAuth = observe => { auth = observe; observe({ uid } as User); return () => {}; };
+  const unmount = await mount(cloud.transport);
+  try {
+    const incoming = { ...state(false), cards: [card('new-owner-card')] };
+    storage.setItem(cardsKey, JSON.stringify(incoming.cards));
+    storage.setItem(syncBaseKey('incoming'), JSON.stringify(incoming));
+    storage.setItem(SYNC_OWNER_KEY, 'incoming');
+    cloud.setRemote(incoming);
+    await act(async () => auth({ uid: 'incoming' } as User));
+    await settle();
+    assert.deepEqual(api.wallet.storedCards, incoming.cards);
+    assert.deepEqual(cloud.remote, incoming);
+    assert.equal(cloud.transactions, 0);
+  } finally { await unmount(); }
+});
+
+test('a missing or malformed server wallet cannot clear an established device wallet', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base);
+  let send!: (snapshot: CloudSyncSnapshot) => void;
+  cloud.transport.observeWallet = (_uid, observe) => { send = observe; return () => {}; };
+  const unmount = await mount(cloud.transport);
+  try {
+    for (const data of [undefined, {}, { cards: null }]) {
+      await act(async () => send({ data: data as CloudSyncSnapshot['data'], fromCache: false, hasPendingWrites: false }));
+      assert.equal(api.sync.syncStatus, 'error');
+      assert.deepEqual(api.wallet.storedCards, base.cards);
+      assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), base);
+    }
+    await act(async () => send({ data: { ...base, cards: [] }, fromCache: false, hasPendingWrites: false }));
+    assert.deepEqual(api.wallet.storedCards, []);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await unmount(); }
+});
+
+test('signing out before the first snapshot leaves a different owner’s cache alone', async () => {
+  const base = state(); seed(base);
+  storage.setItem(SYNC_OWNER_KEY, 'previous-owner');
+  const cloud = fakeCloud(base);
+  cloud.transport.observeWallet = () => () => {};
+  const unmount = await mount(cloud.transport);
+  try {
+    assert.equal(api.sync.walletReady, false);
+    await act(async () => api.sync.logout());
+    assert.equal(storage.getItem(SYNC_OWNER_KEY), 'previous-owner');
+    assert.deepEqual(JSON.parse(storage.getItem(cardsKey)!), base.cards);
+    assert.equal(storage.getItem(`cc-benefit-tracker:recovery:${uid}`), null);
+  } finally { await unmount(); }
+});

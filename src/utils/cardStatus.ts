@@ -28,9 +28,15 @@ export const isBenefitAvailable = (card: CreditCard, benefit: Benefit, now = new
 };
 
 /** Wallet configuration includes scheduled perks even before they become usable. */
-export const getManagedBenefits = (card: CreditCard): Benefit[] => card.benefits.filter(benefit =>
-   !benefit.manualOnly && (isBenefitAvailable(card, benefit) || (!card.closedDate && (benefit.scheduleOnly || benefit.annualCardBenefit)))
-);
+export const getManagedBenefits = (card: CreditCard, now = new Date()): Benefit[] => {
+  const period = annualAwardPeriod(card.details?.openedOn, now, card.details?.anniversaryOn);
+  return card.benefits.filter(benefit => {
+    if (benefit.manualOnly) return false;
+    if (isBenefitAvailable(card, benefit, now)) return true;
+    if (card.closedDate || benefit.requiresIssuance) return false;
+    return benefit.scheduleOnly || (benefit.annualCardBenefit && !period?.eligible);
+  });
+};
 
 /** The same visibility rule drives dashboard totals and all tracker groupings. */
 export const getTrackedBenefits = (card: CreditCard, now = new Date()): Benefit[] => card.benefits.filter(benefit => !benefit.isHidden && isBenefitAvailable(card, benefit, now));

@@ -82,3 +82,12 @@ test('certificate grouping requires explicit type and value rather than guessing
   assert.equal(certificateGroupKey({ ...night, certificateType: 'companion_award', certificatePointLimit: undefined }), null);
   assert.notEqual(certificateGroupKey({ ...night, certificateType: 'free_night' }), null);
 });
+
+test('a partial application reimbursement consumes the entire interval, while savings use the actual amount', () => {
+  const credit = benefit({ frequency: 'interval', resetIntervalMonths: 48, totalAmount: 120, usages: [usage(85, '2022-12-31')] });
+  const cards = wallet([credit]);
+  assert.equal(calculateDashboardStats(cards, now).lifetimeSavings, 85);
+  assert.equal(calculateDashboardStats(cards, now).availableToday, 0);
+  assert.equal(groupBenefitsByExpiry(cards, now)['Fully Used'][0].id, credit.id);
+  assert.equal(calculateDashboardStats(cards, new Date(2026, 11, 31)).availableToday, 120);
+});

@@ -49,20 +49,24 @@ export const normalizeCard = (card: CreditCard): CreditCard => {
     }
     const saved = candidates[0];
     if (saved) {
-      matched.add(saved);
       const merged = reconcileConfiguration(saved, published);
       // Compatibility for already confirmed catalog awards. Never assign a year
       // or source here: those require an explicit confirmation by the user.
       const issued = !!((published.annualCardBenefit || published.scheduleOnly || published.manualOnly) && saved.isExpirationSet && saved.expirationDate);
-      const benefit = issued ? { ...merged, isCustom: true, requiresIssuance: true, manualOnly: false, scheduleOnly: false, startsAfterFirstAnniversary: false } : merged;
-      result.push(benefit);
-      if (benefit.catalogUpdate) issues.push({ code: 'catalog-difference', benefitId: saved.id, message: `${saved.name}: your saved settings differ from the published benefit. Your settings have been kept.` });
-    } else {
-      const baseId = `${card.id}:catalog:${published.catalogBenefitId}`;
-      let id = baseId, suffix = 0;
-      while (stored.some(benefit => benefit.id === id)) id = `${baseId}:renewal:${++suffix}`;
-      result.push({ ...published, id, catalogBaseline: catalogConfiguration(published), usages: [], usedAmount: 0, isCustom: false });
+      if (merged.catalogUpdate) issues.push({ code: 'catalog-difference', benefitId: saved.id, message: `${saved.name}: your saved settings differ from the published benefit. Your settings have been kept.` });
+      if (!issued) {
+        matched.add(saved);
+        result.push(merged);
+        continue;
+      }
+      // Keep the fixed certificate in the personal records below and initialize
+      // its independent catalog schedule on this read, even after a cold reload.
+      stored[stored.indexOf(saved)] = { ...merged, isCustom: true, requiresIssuance: true, manualOnly: false, scheduleOnly: false, startsAfterFirstAnniversary: false };
     }
+    const baseId = `${card.id}:catalog:${published.catalogBenefitId}`;
+    let id = baseId, suffix = 0;
+    while (stored.some(benefit => benefit.id === id)) id = `${baseId}:renewal:${++suffix}`;
+    result.push({ ...published, id, catalogBaseline: catalogConfiguration(published), usages: [], usedAmount: 0, isCustom: false });
   }
   for (const benefit of stored) {
     if (matched.has(benefit)) continue;

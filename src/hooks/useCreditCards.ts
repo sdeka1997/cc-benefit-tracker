@@ -13,8 +13,7 @@ import { feeDateToISO, withAnnualFeeDate } from '../utils/annualFeeDate';
 import { normalizeCard } from '../utils/migrationUtils';
 import { createSelectedCardAccounts } from '../utils/cardCatalog';
 import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
-
-const STORAGE_KEY = 'cc-benefit-tracker:cards';
+import { WALLET_STORAGE_KEY as STORAGE_KEY } from '../utils/syncPersistence';
 
 function updateAccount(cards: CreditCard[], id: string, update: (card: CreditCard) => CreditCard): CreditCard[] {
   if (cards.filter(card => card.id === id).length !== 1) throw new Error('This account cannot be identified uniquely. Review duplicate account records before editing.');
@@ -33,6 +32,10 @@ export const useCreditCards = () => {
     const before = currentCards.current;
     const next = typeof action === 'function' ? action(before) : action;
     if (typeof action === 'function') {
+      const device = window.localStorage.getItem(STORAGE_KEY);
+      if (device === null ? before.length > 0 : canonicalJson(JSON.parse(device)) !== canonicalJson(before)) {
+        throw new Error('The wallet changed in another tab. Reload before editing.');
+      }
       const duplicateIds = before.map(card => card.id).filter((id, index, ids) => ids.indexOf(id) !== index);
       for (const id of new Set(duplicateIds)) if (canonicalJson(before.filter(card => card.id === id)) !== canonicalJson(next.filter(card => card.id === id))) throw new Error('This account cannot be identified uniquely. Review duplicate account records before editing.');
     }
@@ -82,6 +85,7 @@ export const useCreditCards = () => {
       const card = normalizeCard(raw);
       const matches = card.benefits.filter(benefit => benefit.id === benefitId);
       if (matches.length !== 1) throw new Error('This benefit cannot be identified uniquely. Review duplicate benefits before editing.');
+      if (!matches[0].usages.some(usage => usage.id === usageId)) throw new Error('This history entry no longer exists.');
       return applyBenefitUpdates(card, [{ benefitId, updates: { usages: matches[0].usages.filter(usage => usage.id !== usageId) } }]);
     }));
   };

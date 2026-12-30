@@ -50,17 +50,15 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
 
   const handleAdd = () => {
     const amount = parseFloat(quickAmount);
-    if (!isNaN(amount) && amount > 0 && amount <= remaining) {
-      // Parse the local date string (YYYY-MM-DD) correctly to avoid UTC timezone shifts
-      const [year, month, day] = usageDate.split('-').map(Number);
-      const localDate = new Date(year, month - 1, day, 12, 0, 0); // Set to noon local time
-
-      try { onAddUsage(benefit.id, amount, description || 'Manual entry', localDate.toISOString()); setError(''); } catch (failure) { setError((failure as Error).message); return; }
+    try {
+      // Keep the selected calendar day stable when syncing across time zones.
+      onAddUsage(benefit.id, amount, description || 'Manual entry', usageDate);
+      setError('');
       setQuickAmount('');
       setDescription('');
       setUsageDate(format(new Date(), 'yyyy-MM-dd'));
       setShowAddForm(false);
-    }
+    } catch (failure) { setError((failure as Error).message); }
   };
 
   const subHeaderParts = [

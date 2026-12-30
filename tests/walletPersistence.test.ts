@@ -80,3 +80,27 @@ test('invalid account dates and account identifiers fail before changing saved d
     assert.equal(browser.localStorage.getItem(key), before);
   } finally { await unmount(); }
 });
+
+test('deleting an ambiguous usage cannot erase multiple history entries', async () => {
+  const saved = wallet();
+  saved[0].benefits[0].usages = [1, 2].map(amount => ({ id: 'duplicate', amount, date: '2020-01-01', description: 'Keep' }));
+  browser.localStorage.clear();
+  browser.localStorage.setItem(key, JSON.stringify(saved));
+  const unmount = await mount();
+  try {
+    assert.throws(() => api.deleteUsage('account', 'first', 'duplicate'), /duplicate/);
+    assert.deepEqual(JSON.parse(browser.localStorage.getItem(key)!), saved);
+  } finally { await unmount(); }
+});
+
+test('stale edits cannot overwrite the wallet another tab has loaded', async () => {
+  browser.localStorage.clear();
+  browser.localStorage.setItem(key, JSON.stringify(wallet()));
+  const unmount = await mount();
+  try {
+    const incoming = [{ ...wallet()[0], id: 'other' }];
+    browser.localStorage.setItem(key, JSON.stringify(incoming));
+    assert.throws(() => api.closeCard('account', '2026-01-01'), /another tab/);
+    assert.deepEqual(JSON.parse(browser.localStorage.getItem(key)!), incoming);
+  } finally { await unmount(); }
+});

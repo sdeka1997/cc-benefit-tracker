@@ -11,7 +11,7 @@ import { feeDateToISO } from '../utils/annualFeeDate';
 import { AddWelcomeCertificates } from './AddWelcomeCertificates';
 import type { WelcomeCertificateInput } from '../utils/certificates';
 
-type Grant = Benefit & { cardId: string; cardName?: string; cardLastFour?: string };
+type Grant = Benefit & { cardId: string; cardName?: string; cardLastFour?: string; cashHistory?: Benefit[] };
 interface Props {
   grants: Grant[];
   scope?: 'all' | 'expiry';
@@ -31,8 +31,9 @@ export function CashBalanceCard({ grants, scope = 'all', account, onAddCash, onU
   const [expiry, setExpiry] = useState('');
   const summary = cashSummary(grants);
   const first = grants[0];
+  const historyGrants = first?.cashHistory ?? grants;
   const history = new Map<string, { amount: number; date: string; description: string }>();
-  for (const grant of grants) for (const usage of grant.usages) {
+  for (const grant of historyGrants) for (const usage of grant.usages) {
     const key = usage.redemptionId || usage.id;
     const existing = history.get(key);
     history.set(key, { amount: Math.round(((existing?.amount ?? 0) + usage.amount) * 100) / 100, date: usage.date, description: usage.description });
@@ -49,7 +50,10 @@ export function CashBalanceCard({ grants, scope = 'all', account, onAddCash, onU
     </div>
     </div>
     {scope === 'all' && history.size > 0 && <Disclosure className="cash-redemption-history" label="Redemptions" count={history.size}>{[...history.entries()].sort(([, a], [, b]) => b.date.localeCompare(a.date)).map(([id, redemption]) => <div className="cash-history-row" key={id}><span>{money(redemption.amount)} · {redemption.description}<small>{formatSavedDate(redemption.date, 'MMM d, yyyy', 'Invalid date — review')}</small></span><button type="button" className="wallet-text-button" onClick={() => { try {
-      const changes=grants.flatMap(grant=>{ const usages=grant.usages.filter(usage=>(usage.redemptionId||usage.id)!==id); return usages.length===grant.usages.length?[]:[{benefitId:grant.id,updates:{usages}}]; });
+      const changes = historyGrants.flatMap(grant => {
+        const usages = grant.usages.filter(usage => (usage.redemptionId || usage.id) !== id);
+        return usages.length === grant.usages.length ? [] : [{ benefitId: grant.id, updates: { usages } }];
+      });
       if(changes.length)onUpdateBenefit(first.cardId,changes[0].benefitId,changes[0].updates,changes.slice(1));
       setError('');
     } catch(failure){setError((failure as Error).message);} }}>Undo</button></div>)}</Disclosure>}

@@ -4,6 +4,7 @@ import { assertWalletShape } from './structuralData';
 
 export const DEFAULT_SYNC_SETTINGS: UserSettings = { showGlobalExpiryDate: false };
 export const SYNC_OWNER_KEY = 'cc-benefit-tracker:owner';
+export const WALLET_STORAGE_KEY = 'cc-benefit-tracker:cards';
 export const syncBaseKey = (uid: string) => `cc-benefit-tracker:sync-base:${uid}`;
 export const syncSettingsKey = (uid: string) => `cc-benefit-tracker:settings:${uid}`;
 type DeviceStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -19,6 +20,17 @@ export function readSyncBase(storage: DeviceStorage, uid: string): SyncState | n
   } catch { return null; }
 }
 
+/** Read the wallet and its baseline together. Only an explicit [] means all cards were removed. */
+export function readDeviceCheckpoint(storage: DeviceStorage, uid: string) {
+  if (storage.getItem(SYNC_OWNER_KEY) !== uid) return null;
+  const raw = storage.getItem(WALLET_STORAGE_KEY);
+  const base = readSyncBase(storage, uid);
+  if (!raw || !base) return null;
+  const cards: unknown = JSON.parse(raw);
+  assertWalletShape(cards);
+  return { cards, base };
+}
+
 /** A fresh hook's default is not an edit to the last acknowledged preference. */
 export function readSyncSettings(storage: DeviceStorage, uid: string): UserSettings {
   try {
@@ -28,10 +40,14 @@ export function readSyncSettings(storage: DeviceStorage, uid: string): UserSetti
   return readSyncBase(storage, uid)?.settings ?? DEFAULT_SYNC_SETTINGS;
 }
 
-export function parseCloudState(data?: Partial<UserData>): SyncState {
-  assertWalletShape(data?.cards ?? []);
+export function parseCloudState(data?: Partial<UserData>, previous?: SyncState | null): SyncState {
+  if (data === undefined && previous?.cards.length) {
+    throw new Error('The cloud wallet is missing. The device copy has been kept.');
+  }
+  const cards = data === undefined ? [] : data?.cards;
+  assertWalletShape(cards);
   if (data?.settings !== undefined && (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings) || (data.settings.showGlobalExpiryDate !== undefined && typeof data.settings.showGlobalExpiryDate !== 'boolean'))) throw new Error('The saved cloud settings are malformed. No local data was replaced.');
-  return { cards: data?.cards ?? [], settings: { ...DEFAULT_SYNC_SETTINGS, ...data?.settings } };
+  return { cards, settings: { ...DEFAULT_SYNC_SETTINGS, ...data?.settings } };
 }
 
 /** Never acknowledge a remote baseline until its merged device copy is durable. */

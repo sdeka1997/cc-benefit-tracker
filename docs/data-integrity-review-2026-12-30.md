@@ -45,7 +45,7 @@ No bulk cloud migration or replacement of usage history was performed. Personal 
 
 ## Verification and limits
 
-All **151 regression tests pass**. The suite covers catalog overrides, exact legacy compatibility, annual-year separation, manual issuance, invalid/duplicate redemptions, interval boundaries, concurrent edits/deletions, concurrent overspending, unreadable storage, atomic cash allocation/undo, and existing wallet/tracker UI behavior. The production build and source lint are also checked.
+All **163 regression tests pass**. The suite covers catalog overrides, exact legacy compatibility, annual-year separation, manual issuance, invalid/duplicate redemptions, interval boundaries, concurrent edits/deletions, concurrent overspending, unreadable storage, atomic cash allocation/undo, and existing wallet/tracker UI behavior. The production build and source lint are also checked.
 
 The sync hook is now exercised with a controlled Firebase transport, covering preference restoration, offline preference edits, local-save and baseline-cache failures, transaction acknowledgments, edits during an in-flight save, conflict resolution failures, and failed account switches. These tests use the real wallet persistence and React hook lifecycle without accessing live account data.
 

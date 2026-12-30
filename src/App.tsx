@@ -179,7 +179,7 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
   };
 
   return (
-    <div className="app-container">
+    <div className="app-container" key={user?.uid}>
       <header>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
           <div>

@@ -53,3 +53,11 @@ test('unchanged historical records are preserved; duplicate IDs cannot bypass me
   const duplicate=state();duplicate.cards.push(clone(duplicate.cards[0]));
   assert.throws(()=>mergeSyncState(state(),duplicate,state()),SyncConflictError);
 });
+
+test('a concurrent expiry edit cannot invalidate a redemption recorded by another device', () => {
+  const base = state(), local = clone(base), remote = clone(base);
+  local.cards[0].benefits[0].expirationDate = '2025-12-31';
+  remote.cards[0].benefits[0].usages.push(usage('other-device'));
+  assert.throws(() => mergeSyncState(base, local, remote), SyncConflictError);
+  assert.throws(() => mergeSyncState(base, remote, local), SyncConflictError);
+});

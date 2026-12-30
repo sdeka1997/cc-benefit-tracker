@@ -1,6 +1,7 @@
 import { differenceInCalendarDays, startOfDay } from 'date-fns';
 import type { CreditCard, Benefit } from '../types/index';
 import { certificateGroupKey } from './certificateGrouping';
+import { isBiltCash } from './cashBalances';
 import { parseAnnualFeeDate } from './annualFeeDate';
 import { calculateBenefitMetrics } from './benefitMetrics';
 import { getCardLabel, getCardTitle } from './stringUtils';
@@ -17,7 +18,7 @@ export interface AnnualFeeEntry {
 }
 
 export interface GroupedBenefits {
-  [key: string]: (Benefit & { cardName: string; cardLastFour?: string; cardId: string; annualFeeDate: string })[];
+  [key: string]: (Benefit & { cardName: string; cardLastFour?: string; cardId: string; annualFeeDate: string; cashHistory?: Benefit[] })[];
 }
 
 /**
@@ -27,11 +28,17 @@ const sortBenefitsByName = (a: Benefit, b: Benefit) => {
   return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
 };
 
-function trackerBenefits(cards: CreditCard[], now: Date): GroupedBenefits[string] {
-  return cards.flatMap(card => getTrackedBenefits(card, now).map(benefit => ({
-    ...benefit, cardName: getCardTitle(card), cardLastFour: card.details?.lastFour ?? '',
-    cardId: card.id, annualFeeDate: card.annualFeeDate,
-  })));
+function trackerBenefits(cards: CreditCard[], now: Date, scope: 'expiry' | 'all' = 'all'): GroupedBenefits[string] {
+  return cards.flatMap(card => {
+    // A single redemption can span active and expired grants. Its history
+    // needs the whole account, but only active grants contribute to totals.
+    const cashHistory = scope === 'all' ? card.benefits.filter(isBiltCash) : undefined;
+    return getTrackedBenefits(card, now).map(benefit => ({
+      ...benefit, cardName: getCardTitle(card), cardLastFour: card.details?.lastFour ?? '',
+      cardId: card.id, annualFeeDate: card.annualFeeDate,
+      ...(cashHistory && isBiltCash(benefit) ? { cashHistory } : {}),
+    }));
+  });
 }
 
 function expiryGroup(daysLeft: number, isFullyUsed = false): string {
@@ -43,7 +50,7 @@ function expiryGroup(daysLeft: number, isFullyUsed = false): string {
 }
 
 export const groupBenefitsByExpiry = (cards: CreditCard[], now = new Date()): GroupedBenefits => {
-  const allBenefits = trackerBenefits(cards, now);
+  const allBenefits = trackerBenefits(cards, now, 'expiry');
   
   const certificateBuckets = new Map<string, { daysLeft: number; isFullyUsed: boolean }>();
   for (const benefit of allBenefits) {

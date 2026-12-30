@@ -26,6 +26,17 @@ Scope: application entry/routing, wallet management, benefit/certificate/cash ac
 | Some failed account/undo/date actions only produced uncaught UI events. | Relevant actions show their error without claiming success or clearing the draft. Closing/reopening also clears obsolete close-form state. |
 | PRs had no automated application checks. | `.github/workflows/checks.yml` runs clean dependency installation, source lint, all tests, and a production build on pull requests and main pushes with read-only repository permissions. |
 
+## Pre-release regression checks
+
+- A missing device wallet with a surviving sync baseline could erase cloud cards. Sync now distinguishes a missing cache from a saved empty list. It also stops if an established cloud wallet disappears or returns an invalid card list.
+- Switching accounts in another tab could associate stale cards with the incoming user. Startup now reads the cached wallet alongside its owner and baseline. Stale local edits are rejected, and signing out while waiting for an account cannot clear a different owner's cards.
+- A listener acknowledgment arriving before the transaction promise could conflict with a newer edit. An exact acknowledgment now preserves subsequent edits. Independent changes still use the three-way merge.
+- Confirming an annual certificate could leave the next renewal absent until another edit. A single read now restores the recurring schedule alongside the fixed award. Both Summit and Boundless have tests for overlapping expiration and renewal dates.
+- A partial application reimbursement now consumes its eligibility interval. Savings count the amount actually reimbursed.
+- Cash history and undo include all allocations in a redemption, even after one grant expires. Only eligible balances contribute to availability.
+- Local edits and sync merges share usage validation. Expiration edits cannot invalidate a redemption. Duplicate usage IDs block ambiguous removals. New usage entries retain the chosen calendar day across time zones.
+- Pages builds use the same Node 22 major version as the pull request checks.
+
 ## Deliberate boundaries
 
 - Product-specific amounts, caps, eligibility, source URLs, program tiers, and calendar frequencies are legitimate domain data in catalog/reference tables. They are not removed merely because they contain constants. No new financial terms were researched or changed by this engineering pass.
@@ -37,7 +48,7 @@ Scope: application entry/routing, wallet management, benefit/certificate/cash ac
 
 ## Verification
 
-- **151 regression tests** cover existing functionality plus monetary/unit separation, invalid/future history, hidden-benefit totals, unknown-deadline sorting, fee-date/DST behavior, period rollover, malformed-date display, explicit grouping, stale picker additions, invalid account edits, midnight refresh, account isolation, sign-in errors, and duplicate-ID record preservation.
+- **163 regression tests** cover existing functionality plus monetary/unit separation, invalid/future history, hidden-benefit totals, unknown-deadline sorting, fee-date/DST behavior, period rollover, malformed-date display, explicit grouping, stale picker additions, invalid account edits, midnight refresh, account isolation, sign-in errors, and duplicate-ID record preservation.
 - Production build, source lint, and whitespace checks pass locally.
 - Isolated real-browser smoke flows pass at desktop (1200 px) and mobile (600 px): independent tile expansion, wallet display, modal details, legacy rates, saved nickname edits, atomic catalog additions, and transfer rendering. These use fixture data and a controlled transport, with no production wallet writes.
 - PR CI checks perform a fresh Linux/Node 22 install and run the same test/lint/build commands.

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { User } from 'firebase/auth';
 import { firebaseSyncTransport } from '../utils/cloudSyncTransport';
 import type { CloudSyncTransport } from '../utils/cloudSyncTransport';
-import { DEFAULT_SYNC_SETTINGS, SYNC_OWNER_KEY, syncSettingsKey, readSyncBase, readSyncSettings, parseCloudState, persistSyncCheckpoint } from '../utils/syncPersistence';
+import { DEFAULT_SYNC_SETTINGS, SYNC_OWNER_KEY, syncSettingsKey, readDeviceCheckpoint, readSyncSettings, parseCloudState, persistSyncCheckpoint } from '../utils/syncPersistence';
 import type { CreditCard, UserSettings } from '../types/index';
 import { canonicalJson } from '../utils/structuralData';
 import { mergeSyncState, SyncConflictError } from '../utils/syncMerge';
@@ -10,6 +10,7 @@ import type { SyncState } from '../utils/syncMerge';
 
 const DEFAULT_SETTINGS = DEFAULT_SYNC_SETTINGS;
 interface Conflict { paths: string[]; local: SyncState; remote: SyncState; }
+interface PendingSave { draft: SyncState; expected?: SyncState; }
 function backup(uid: string, state: unknown): void {
   const key = `cc-benefit-tracker:recovery:${uid}`;
   let previous: unknown[] = [];
@@ -32,13 +33,21 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
   const base = useRef<SyncState | null>(null);
   const readyUser = useRef<string | null>(null);
   const activeUser = useRef<string | null>(null);
-  const saving = useRef<string | null>(null);
+  const saving = useRef<PendingSave | null>(null);
+  const deviceOwner = useRef<string | null>(null);
   const blocked = useRef(false);
   const snapshotVersion = useRef(0);
   const persistenceFailed = useRef(false);
   const settingsEdited = useRef(false);
   const acceptSnapshot = useCallback((uid: string, local: SyncState, remote: SyncState) => {
-    persistSyncCheckpoint({ storage: localStorage, uid, local, remote, saveCards: setLocalCards, publishLocal: state => { latest.current = state; setSettings(state.settings); } });
+    if (base.current && localStorage.getItem(SYNC_OWNER_KEY) !== uid) {
+      throw new Error('The signed-in account changed in another tab. Reload before syncing.');
+    }
+    persistSyncCheckpoint({ storage: localStorage, uid, local, remote, saveCards: setLocalCards, publishLocal: state => {
+      deviceOwner.current = uid;
+      latest.current = state;
+      setSettings(state.settings);
+    } });
     base.current = remote;
     snapshotVersion.current++;
     readyUser.current = uid;
@@ -50,18 +59,33 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
   useEffect(() => transport.observeAuth(current => {
     activeUser.current = current?.uid ?? null;
     readyUser.current = null;
-    setWalletReady(!!current && !storageError && localStorage.getItem(SYNC_OWNER_KEY) === current.uid && !!readSyncBase(localStorage, current.uid));
+    saving.current = null;
     setServerConfirmed(false);
     base.current = null;
+    // Another tab can change both owner and cards between mount and auth.
+    // Never pair its baseline with the previous owner's in-memory cards.
+    try {
+      deviceOwner.current ??= localStorage.getItem(SYNC_OWNER_KEY);
+      const cached = current && !storageError && readDeviceCheckpoint(localStorage, current.uid);
+      if (cached) {
+        if (canonicalJson(latest.current.cards) !== canonicalJson(cached.cards)) setLocalCards(cached.cards);
+        latest.current = { ...latest.current, cards: cached.cards };
+        deviceOwner.current = current.uid;
+        base.current = cached.base;
+      }
+    } catch {
+      // Wait for a verified server copy before exposing an unreadable cache.
+    }
+    setWalletReady(!!base.current);
     blocked.current = false;
     persistenceFailed.current = false;
     settingsEdited.current = false;
-    const restoredSettings = current ? readSyncSettings(localStorage, current.uid) : DEFAULT_SETTINGS;
+    const restoredSettings = current && !storageError ? readSyncSettings(localStorage, current.uid) : DEFAULT_SETTINGS;
     latest.current = { ...latest.current, settings: restoredSettings };
     setSettings(restoredSettings);
     setConflict(null); setSyncError(''); setUser(current);
     setSyncStatus(current ? 'loading' : 'idle');
-  }), [transport, storageError]);
+  }), [transport, storageError, setLocalCards]);
 
   useEffect(() => {
     if (!user) return;
@@ -73,9 +97,12 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       if (snapshot.fromCache) { setServerConfirmed(false); setSyncStatus('offline'); return; }
       setServerConfirmed(true);
       try {
-        const remote = parseCloudState(snapshot.data);
-        const first = readyUser.current !== uid;
-        const previous = first ? (!storageError && localStorage.getItem(SYNC_OWNER_KEY) === uid ? readSyncBase(localStorage, uid) : null) : base.current;
+        const remote = parseCloudState(snapshot.data, base.current);
+        // Firestore may deliver our write through the listener before the
+        // transaction promise resolves. Only rebase on an exact echo.
+        const pending = saving.current;
+        const previous = pending?.expected && canonicalJson(pending.expected) === canonicalJson(remote)
+          ? pending.draft : base.current;
         let merged: SyncState;
         if (blocked.current) {
           setConflict(current => current ? { ...current, remote } : current);
@@ -84,7 +111,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         try {
           if (previous) merged = mergeSyncState(previous, latest.current, remote);
           else {
-            if (latest.current.cards.length && canonicalJson(latest.current) !== canonicalJson(remote)) backup(localStorage.getItem(SYNC_OWNER_KEY) || 'unscoped-device', { unscopedDeviceCopy: latest.current });
+            if (latest.current.cards.length && canonicalJson(latest.current) !== canonicalJson(remote)) backup(deviceOwner.current || 'unscoped-device', { unscopedDeviceCopy: latest.current });
             merged = settingsEdited.current ? { ...remote, settings: latest.current.settings } : remote;
           }
         } catch (error) {
@@ -111,21 +138,23 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     const uid = user.uid;
     setSyncStatus('loading');
     const timer = setTimeout(async () => {
-      if (saving.current === uid || activeUser.current !== uid || blocked.current || persistenceFailed.current) return;
-      saving.current = uid;
+      if (saving.current || activeUser.current !== uid || blocked.current || persistenceFailed.current || !base.current) return;
+      const pending: PendingSave = { draft: latest.current };
+      saving.current = pending;
       setSyncStatus('loading');
-      const original = base.current!;
-      const draft = latest.current;
+      const original = base.current;
+      const { draft } = pending;
       const version = snapshotVersion.current;
       let succeeded = false;
       let remoteSeen = original;
       try {
         const committed = await transport.transact(uid, remote => {
-          if (activeUser.current !== uid) throw new Error('Account changed before saving.');
+          if (saving.current !== pending || activeUser.current !== uid) throw new Error('Account changed before saving.');
           remoteSeen = remote;
-          return mergeSyncState(original, draft, remote);
-        });
-        if (activeUser.current !== uid) return;
+          pending.expected = mergeSyncState(original, draft, remote);
+          return pending.expected;
+        }, original);
+        if (saving.current !== pending || activeUser.current !== uid || blocked.current || persistenceFailed.current) return;
         if (snapshotVersion.current === version) {
           remoteSeen = committed;
           // Preserve edits made while the transaction was in flight, and adopt
@@ -136,7 +165,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         }
         setSyncError(''); succeeded = true;
       } catch (error) {
-        if (activeUser.current !== uid) return;
+        if (saving.current !== pending || activeUser.current !== uid) return;
         if (error instanceof SyncConflictError) {
           try { backup(uid, { base: original, local: latest.current, remote: remoteSeen }); } catch (recoveryError) { setSyncError((recoveryError as Error).message); }
           blocked.current = true;
@@ -144,7 +173,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         }
         setSyncError(previous => previous || (error as Error).message); setSyncStatus('error');
       } finally {
-        if (saving.current === uid) saving.current = null;
+        if (saving.current === pending) saving.current = null;
         if (succeeded && activeUser.current === uid) setRetry(value => value + 1);
       }
     }, 600);
@@ -154,11 +183,17 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
   const loginWithGoogle = async () => { try { setSyncStatus('loading'); await transport.login(); } catch (error) { setSyncError((error as Error).message); setSyncStatus('error'); } };
   const logout = async () => {
     try {
-      if (user && canonicalJson(latest.current) !== canonicalJson(base.current)) backup(user.uid, { unsyncedBeforeLogout: latest.current });
+      if (user && walletReady && deviceOwner.current === user.uid && canonicalJson(latest.current) !== canonicalJson(base.current)) {
+        backup(user.uid, { unsyncedBeforeLogout: latest.current });
+      }
       await transport.logout();
-      // Clearing the signed-out view is not an offline deletion of every card.
-      localStorage.removeItem(SYNC_OWNER_KEY);
-      setLocalCards([]); setSettings(DEFAULT_SETTINGS); } catch (error) { setSyncError((error as Error).message); setSyncStatus('error'); }
+      // An account still waiting for its first snapshot may not own the device copy.
+      if (user && walletReady && localStorage.getItem(SYNC_OWNER_KEY) === user.uid) {
+        localStorage.removeItem(SYNC_OWNER_KEY);
+        setLocalCards([]);
+        deviceOwner.current = null;
+      }
+    } catch (error) { setSyncError((error as Error).message); setSyncStatus('error'); }
   };
   const useCloudCopy = () => {
     if (!user || !conflict) return;

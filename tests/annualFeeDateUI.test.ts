@@ -678,3 +678,29 @@ test('eligible annual award requests an actual expiration, then becomes one usab
     assert.equal(issued[0].annualAwardPeriodStart,`${new Date().getFullYear()}-01-01`);
   } finally {await act(async()=>root.unmount());container.remove();}
 });
+
+test('a split cash redemption stays whole in history and undo after one grant expires', async () => {
+  browser.localStorage.clear();
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1)[0];
+  const date = (days: number) => format(addDays(new Date(), days), 'yyyy-MM-dd');
+  for (const days of [-1, 10]) {
+    const grant = createWelcomeCertificates({ type: 'bilt_cash', quantity: 1, amount: 10, issueDate: date(-20), expirationDate: date(days) })[0];
+    grant.usages.push({ id: crypto.randomUUID(), redemptionId: 'one-purchase', amount: days < 0 ? 10 : 3, date: date(-5), description: 'Hotel' });
+    card.benefits.push(grant);
+  }
+  const key = 'cc-benefit-tracker:cards';
+  browser.localStorage.setItem(key, JSON.stringify([card]));
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  try {
+    await act(async () => root.render(createElement(BenefitDashboard, { mode: 'card' })));
+    const cash = container.querySelector('.cash-balance-card')!;
+    assert.match(cash.querySelector('.cash-history-row')!.textContent!, /\$13\.00/);
+    assert.match(cash.querySelector('.benefit-tile-balance')!.textContent!, /\$7\.00/);
+    await click(button(cash, 'Undo'));
+    const saved: CreditCard[] = JSON.parse(browser.localStorage.getItem(key)!);
+    assert.equal(saved[0].benefits.flatMap(b => b.usages).length, 0);
+    assert.match(cash.querySelector('.benefit-tile-balance')!.textContent!, /\$10\.00/);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

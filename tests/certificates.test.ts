@@ -102,3 +102,25 @@ test('eligible annual certificates need an actual expiration and confirmation ke
   assert.equal(new Set(thrice.benefits.map(b=>b.id)).size,2);
   assert.deepEqual(thrice.benefits.map(b=>b.id),twice.benefits.map(b=>b.id));
 });
+
+test('one reload of the saved confirmation keeps the next renewal independent even if the prior award was never used', async t => {
+  const { applyBenefitUpdates } = await import('../src/utils/benefitUpdates.ts');
+  const { getManagedBenefits, getTrackedBenefits } = await import('../src/utils/cardStatus.ts');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 3, 10, 12) });
+  for (const product of ['atmos-summit', 'chase-bonvoy-boundless']) {
+    const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === product)!, 1)[0];
+    card.details = { openedOn: '2025-04-10', rewardProgram: '', earningRates: [], notes: '' };
+    const annual = card.benefits.find(b => b.startsAfterFirstAnniversary)!;
+    const saved = applyBenefitUpdates(card, [{ benefitId: annual.id, updates: { expirationDate: '2027-04-11', isExpirationSet: true } }]);
+    const loaded = normalizeCard(JSON.parse(JSON.stringify(saved)));
+    const matches = (b: typeof annual) => b.certificateType === annual.certificateType && b.certificatePointLimit === annual.certificatePointLimit;
+    assert.deepEqual(getManagedBenefits(loaded).filter(matches).map(b => b.id), [annual.id]);
+    const next = getTrackedBenefits(loaded, new Date(2027, 3, 10)).filter(matches);
+    assert.equal(next.length, 2);
+    assert.equal(next.find(b => b.requiresIssuance)?.annualAwardPeriodStart, '2026-04-10');
+    const pending = next.find(b => !b.requiresIssuance)!;
+    assert.equal(calculateBenefitMetrics(pending).needsDate, true);
+    assert.notEqual(pending.id, annual.id);
+    assert.deepEqual(getTrackedBenefits(loaded, new Date(2027, 3, 12)).filter(matches).map(b => b.id), [pending.id]);
+  }
+});

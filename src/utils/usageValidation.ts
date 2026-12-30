@@ -1,3 +1,4 @@
+import { canonicalJson } from './structuralData';
 import { RESET_FREQUENCIES } from '../types/index';
 import { addMonths, endOfDay, startOfDay } from 'date-fns';
 import type { Benefit, CreditCard } from '../types/index';
@@ -52,4 +53,27 @@ export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount:
   if (Math.round((total + amount) * 100) > Math.round(benefit.totalAmount * 100)) throw new Error('The amount exceeds the remaining benefit balance.');
   // Closed-card issued certificates remain usable until their own expiration.
   if (!benefit.requiresIssuance && !isBenefitAvailable(card, benefit) && !closed && !offerEnd && !transition) throw new Error('This benefit is not available.');
+}
+
+/** Local edits and sync merges must enforce the same limits without revalidating unrelated legacy history. */
+export function validateUsageChanges(card: CreditCard, before: Benefit | undefined, next: Benefit): void {
+  const previous = new Map((before?.usages ?? []).map(usage => [usage.id, usage]));
+  if (previous.size !== (before?.usages?.length ?? 0) || new Set(next.usages.map(usage => usage.id)).size !== next.usages.length) {
+    throw new Error('Review duplicate history entries before editing this benefit.');
+  }
+  const expiry = next.requiresIssuance && next.expirationDate !== before?.expirationDate
+    ? savedDate(next.expirationDate) : null;
+  const unchanged: Benefit['usages'] = [];
+  const changed: Benefit['usages'] = [];
+  for (const usage of next.usages) {
+    const date = savedDate(usage.date);
+    if (expiry && date && date > endOfDay(expiry)) throw new Error('Expiration cannot be earlier than a recorded redemption.');
+    if (canonicalJson(previous.get(usage.id)) === canonicalJson(usage)) unchanged.push(usage);
+    else changed.push(usage);
+  }
+  const checked = { ...next, usages: unchanged };
+  for (const usage of changed) {
+    validateBenefitUsage(card, checked, usage.amount, usage.date);
+    checked.usages.push(usage);
+  }
 }
