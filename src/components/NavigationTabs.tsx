@@ -48,7 +48,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({ activeTab, setAc
         style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '6px' }}
       >
         <User size={18} />
-        Profile
+        My Wallet
       </button>
     </div>
   );

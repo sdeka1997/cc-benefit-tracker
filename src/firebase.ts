@@ -7,7 +7,7 @@ import {
   signInWithPopup, 
   signOut 
 } from "firebase/auth";
-import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "firebase/firestore";
+import { getFirestore, doc, setDoc, getDoc, onSnapshot, runTransaction } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBWnLhou3UvGAcJXLG3aql_nrF9UaTY9ZU",
@@ -32,6 +32,7 @@ export {
   setDoc, 
   getDoc, 
   onSnapshot, 
+  runTransaction,
   signInWithPopup, 
   signOut 
 };

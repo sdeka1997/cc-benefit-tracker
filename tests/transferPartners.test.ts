@@ -88,16 +88,17 @@ test('wallet matching excludes co-branded, cash-back, closed, and companion-only
   for (const name of ['Chase Freedom Flex', 'Chase Ink Business Unlimited', 'Citi AAdvantage Platinum Select', 'Delta SkyMiles Gold American Express', 'Amex Blue Cash Everyday', 'Capital One Savor', 'Atmos Rewards Summit', 'Wells Fargo Active Cash']) {
     assert.equal(recognizedProgram({ name }), null, name);
   }
-  assert.equal(recognizedProgram({ name: 'Chase Sapphire Reserve', closedDate: '2026-12-01' }), null);
-  for (const [name, expected] of [['Bilt Palladium', 'bilt'], ['Chase Ink Business Preferred', 'chase'], ['Citi Strata Elite', 'citi'], ['Capital One Venture X', 'capital-one'], ['Amex Platinum', 'amex'], ['Wells Fargo Autograph Journey', 'wells-fargo']] as const) {
-    assert.equal(recognizedProgram({ name }), expected);
+  assert.equal(recognizedProgram({ name: 'Chase Sapphire Reserve' }), null);
+  assert.equal(recognizedProgram({ id: 'chase-sapphire-reserve', name: 'Reserve', closedDate: '2026-12-01' }), null);
+  for (const [name, expected] of [['bilt-palladium', 'bilt'], ['chase-ink-preferred', 'chase'], ['citi-strata-elite', 'citi'], ['cap1-venture-x', 'capital-one'], ['amex-platinum', 'amex'], ['wells-fargo-autograph-journey', 'wells-fargo']] as const) {
+    assert.equal(recognizedProgram({ id: name, name: 'Renamed product' }), expected);
   }
 });
 
 test('wallet chooses the strongest recognized active Chase and Citi tiers', () => {
-  assert.deepEqual(walletPreferences([{ name: 'Chase Sapphire Preferred' }, { name: 'Citi Double Cash' }]), { chase: 'preferred', citi: 'standard' });
-  assert.deepEqual(walletPreferences([{ name: 'Chase Sapphire Preferred' }, { name: 'Chase Sapphire Reserve' }, { name: 'Citi Strata Premier' }]), { chase: 'reserve', citi: 'premium' });
-  assert.equal(walletPreferences([{ name: 'Citi Strata Elite', closedDate: '2026-12-01' }, { name: 'Citi Double Cash' }]).citi, 'standard');
+  assert.deepEqual(walletPreferences([{ id: 'chase-sapphire-preferred', name: 'Preferred' }, { name: 'My Citi account', details: { transferProgram: 'citi', transferTier: 'standard' } }]), { chase: 'preferred', citi: 'standard' });
+  assert.deepEqual(walletPreferences([{ id: 'chase-sapphire-preferred', name: 'Preferred' }, { id: 'chase-sapphire-reserve', name: 'Reserve' }, { id: 'citi-strata-premier', name: 'Premier' }]), { chase: 'reserve', citi: 'premium' });
+  assert.equal(walletPreferences([{ name: 'Citi Strata Elite', closedDate: '2026-12-01' }, { name: 'My Citi account', details: { transferProgram: 'citi', transferTier: 'standard' } }]).citi, 'standard');
 });
 
 test('catalog has unique connections, positive ratios, and supporting links', () => {

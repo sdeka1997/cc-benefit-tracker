@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { CreditCard } from '../src/types/index.ts';
+import { mergeSyncState, SyncConflictError } from '../src/utils/syncMerge.ts';
+import type { SyncState } from '../src/utils/syncMerge.ts';
+const state=():SyncState=>({settings:{showGlobalExpiryDate:false},cards:[{id:'account',name:'Account',issuer:'Other',annualFeeDate:'',annualFeeAmount:0,benefits:[{id:'award',name:'Award',frequency:'anniversary',periodType:'rolling',category:'Other',unit:'passes',totalAmount:1,usedAmount:0,requiresIssuance:true,isExpirationSet:true,expirationDate:'2099-12-31',usages:[],lastResetDate:''}]}]});
+const clone=<T,>(value:T):T=>structuredClone(value);
+const usage=(id:string)=>({id,amount:1,date:'2026-01-01',description:''});
+
+test('independent device edits merge without losing either field or account',()=>{
+  const base=state(),local=clone(base),remote=clone(base);
+  local.cards[0].name='Device title'; remote.cards[0].annualFeeAmount=95;
+  const extra:CreditCard={...clone(remote.cards[0]),id:'second'};remote.cards.push(extra);
+  const result=mergeSyncState(base,local,remote);
+  assert.equal(result.cards.length,2);assert.equal(result.cards[0].name,'Device title');assert.equal(result.cards[0].annualFeeAmount,95);
+  assert.equal(base.cards[0].name,'Account');
+});
+
+test('a deletion is preserved and a concurrent edit to that record requires review',()=>{
+  const base=state(),local=clone(base),remote=clone(base);local.cards=[];
+  assert.deepEqual(mergeSyncState(base,local,remote).cards,[]);
+  remote.cards[0].name='Edited elsewhere';
+  assert.throws(()=>mergeSyncState(base,local,remote),SyncConflictError);
+});
+
+test('conflicting edits never silently choose a device',()=>{
+  const base=state(),local=clone(base),remote=clone(base);
+  local.cards[0].annualFeeAmount=95;remote.cards[0].annualFeeAmount=100;
+  assert.throws(()=>mergeSyncState(base,local,remote),SyncConflictError);
+});
+
+test('two concurrent redemptions cannot spend one certificate twice',()=>{
+  const base=state(),local=clone(base),remote=clone(base);
+  local.cards[0].benefits[0].usages=[usage('local')];remote.cards[0].benefits[0].usages=[usage('remote')];
+  assert.throws(()=>mergeSyncState(base,local,remote),SyncConflictError);
+  assert.equal(local.cards[0].benefits[0].usages.length,1);assert.equal(remote.cards[0].benefits[0].usages.length,1);
+});
+
+test('independent partial redemptions merge but single-use coupons cannot be spent twice',()=>{
+  const base=state();Object.assign(base.cards[0].benefits[0],{unit:'$',totalAmount:100});
+  const local=clone(base),remote=clone(base);
+  local.cards[0].benefits[0].usages=[{...usage('local'),amount:20}];remote.cards[0].benefits[0].usages=[{...usage('remote'),amount:30}];
+  const result=mergeSyncState(base,local,remote);
+  assert.equal(result.cards[0].benefits[0].usedAmount,50);
+  for(const value of [base,local,remote])value.cards[0].benefits[0].redemptionMode='single_use';
+  assert.throws(()=>mergeSyncState(base,local,remote),SyncConflictError);
+});
+
+test('unchanged historical records are preserved; duplicate IDs cannot bypass merge validation',()=>{
+  const base=state();base.cards[0].benefits[0].usages=[{...usage('old'),date:'unknown'}];
+  const local=clone(base);local.cards[0].name='Rename';
+  assert.deepEqual(mergeSyncState(base,local,clone(base)).cards[0].benefits[0].usages,base.cards[0].benefits[0].usages);
+  const duplicate=state();duplicate.cards.push(clone(duplicate.cards[0]));
+  assert.throws(()=>mergeSyncState(state(),duplicate,state()),SyncConflictError);
+});

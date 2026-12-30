@@ -1,0 +1,54 @@
+import { addMonths, endOfDay, startOfDay } from 'date-fns';
+import type { Benefit, CreditCard } from '../types/index';
+import { getPeriodEndDate, getPeriodStartDate, savedDate } from './dateUtils';
+import { benefitDateNeeded } from './benefitRules';
+import { isBenefitAvailable } from './cardStatus';
+
+/** One gate for every newly recorded redemption, including cash allocations. */
+export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount: number, date: string, now = new Date()): void {
+  const day = savedDate(date);
+  if (!day || !Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid positive amount and date.');
+  if (!['monthly','quarterly','semi_annually','annually','anniversary','interval'].includes(benefit.frequency)) throw new Error('Confirm the reset schedule before recording use.');
+  if (benefit.usages.some(usage => !savedDate(usage.date) || !Number.isFinite(usage.amount) || usage.amount <= 0)) throw new Error('Review the invalid saved history before recording another use.');
+  if (!Number.isFinite(benefit.totalAmount) || benefit.totalAmount <= 0) throw new Error('Confirm the benefit allowance before recording use.');
+  if (startOfDay(day) > startOfDay(now)) throw new Error('A redemption cannot be recorded in the future.');
+  if (benefitDateNeeded(benefit) || benefit.manualOnly || benefit.scheduleOnly) throw new Error('Confirm this benefit and its required dates before recording use.');
+  const units = benefit.unit && benefit.unit !== '$';
+  if (units && !Number.isInteger(amount)) throw new Error('Use a whole number of certificates or passes.');
+  if (!units && Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-7) throw new Error('Enter currency amounts to the nearest cent.');
+  const opening = savedDate(card.details?.openedOn);
+  const issued = savedDate(benefit.issueDate);
+  const cycle = savedDate(benefit.annualAwardPeriodStart);
+  for (const minimum of [opening, issued, cycle]) if (minimum && startOfDay(day) < startOfDay(minimum)) throw new Error('The redemption date is before this account or award was available.');
+  const actualExpiry = benefit.requiresIssuance ? savedDate(benefit.expirationDate) : null;
+  if (benefit.requiresIssuance && (!benefit.isExpirationSet || !actualExpiry)) throw new Error('Add the actual certificate expiration before recording use.');
+  if (actualExpiry && startOfDay(day) > endOfDay(actualExpiry)) throw new Error('The redemption date is after this award expired.');
+  if (benefit.earnedMonth && date.slice(0, 7) < benefit.earnedMonth) throw new Error('This cash had not been earned in the selected month.');
+  const offerEnd = savedDate(benefit.offerEndsOn);
+  const transition = savedDate(benefit.scheduledEndsOn);
+  if ((offerEnd && day > endOfDay(offerEnd)) || (transition && startOfDay(day) >= startOfDay(transition))) throw new Error('This benefit was no longer available on that date.');
+  const closed = savedDate(card.closedDate);
+  if (closed && !benefit.requiresIssuance && day >= startOfDay(closed)) throw new Error('This recurring benefit stopped when the card was closed.');
+  if (benefit.frequency === 'interval' && !benefit.requiresIssuance) {
+    const months = benefit.resetIntervalMonths;
+    if (!months || !Number.isInteger(months) || months <= 0) throw new Error('Confirm the reimbursement interval first.');
+    for (const usage of benefit.usages) {
+      const previous = savedDate(usage.date);
+      if (previous && usage.amount > 0 && startOfDay(day) < addMonths(startOfDay(previous), months) && startOfDay(previous) < addMonths(startOfDay(day), months)) throw new Error('An application reimbursement is already recorded within this eligibility interval.');
+    }
+  }
+  const start = getPeriodStartDate(benefit, undefined, day);
+  const end = getPeriodEndDate(benefit, undefined, day);
+  const usages = benefit.usages.filter(usage => {
+    const existing = savedDate(usage.date);
+    // The overlap check above already rejects every use within an application
+    // reimbursement's interval. Older eligible intervals do not consume it.
+    if (benefit.frequency === 'interval' && !benefit.requiresIssuance) return false;
+    return existing && usage.amount > 0 && (benefit.requiresIssuance || (!!start && existing >= startOfDay(start) && (!end || existing <= endOfDay(end))));
+  });
+  if (benefit.redemptionMode === 'single_use' && usages.length) throw new Error('This coupon has already been used in that period.');
+  const total = usages.reduce((sum, usage) => sum + usage.amount, 0);
+  if (Math.round((total + amount) * 100) > Math.round(benefit.totalAmount * 100)) throw new Error('The amount exceeds the remaining benefit balance.');
+  // Closed-card issued certificates remain usable until their own expiration.
+  if (!benefit.requiresIssuance && !isBenefitAvailable(card, benefit) && !closed && !offerEnd && !transition) throw new Error('This benefit is not available.');
+}

@@ -1,0 +1,69 @@
+import type { BenefitUpdateHandler } from '../utils/benefitUpdates';
+import { TABS } from '../constants';
+import { Disclosure } from './Disclosure';
+import { useState } from 'react';
+import { format, parseISO } from 'date-fns';
+import type { Benefit } from '../types/index';
+import { allocateCashRedemption, cashAvailableOn, cashRemaining, cashSummary } from '../utils/cashBalances';
+import { BenefitTile } from './BenefitTile';
+import { feeDateToISO } from '../utils/annualFeeDate';
+import { AddWelcomeCertificates } from './AddWelcomeCertificates';
+import type { WelcomeCertificateInput } from '../utils/certificates';
+
+type Grant = Benefit & { cardId: string; cardName?: string; cardLastFour?: string };
+interface Props {
+  grants: Grant[];
+  scope?: 'all' | 'expiry';
+  account?: { name: string; lastFour?: string };
+  onAddCash?: (input: WelcomeCertificateInput) => void;
+  onUpdateBenefit: BenefitUpdateHandler;
+}
+const money = (value: number) => `$${value.toFixed(2)}`;
+
+export function CashBalanceCard({ grants, scope = 'all', account, onAddCash, onUpdateBenefit }: Props) {
+  const [redeeming, setRedeeming] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [description, setDescription] = useState('');
+  const [error, setError] = useState('');
+  const [editingGrant, setEditingGrant] = useState<string | null>(null);
+  const [expiry, setExpiry] = useState('');
+  const summary = cashSummary(grants);
+  const first = grants[0];
+  const history = new Map<string, { amount: number; date: string; description: string }>();
+  for (const grant of grants) for (const usage of grant.usages) {
+    const key = usage.redemptionId || usage.id;
+    const existing = history.get(key);
+    history.set(key, { amount: Math.round(((existing?.amount ?? 0) + usage.amount) * 100) / 100, date: usage.date, description: usage.description });
+  }
+  return <BenefitTile className="cash-balance-card" accountName={first?.cardName || account?.name} lastFour={first?.cardLastFour || account?.lastFour}
+    emphasizeBalance balance={<>{money(summary.remaining)} <small>{scope === 'expiry' ? 'expiring' : 'available'}</small></>} title="Bilt Cash"
+    caption={summary.next ? `${money(summary.nextExpiringAmount)} expires ${format(parseISO(summary.next.expirationDate!), 'MMM d, yyyy')}` : 'No unexpired balance'}>
+    {error && !redeeming && <p role="alert" className="wallet-form-error">{error}</p>}
+    <div className="cash-balance-tools"><Disclosure className="cash-monthly-balances" label={scope === 'expiry' ? 'Expiring balances' : 'Monthly balances'} count={grants.length}><div className="cash-table-scroll"><table><thead><tr><th>Earned</th><th>Remaining</th><th>Expires</th></tr></thead><tbody>{[...grants].sort((a, b) => (a.expirationDate ?? '').localeCompare(b.expirationDate ?? '')).map(grant => <tr key={grant.id}><td>{grant.earnedMonth ? format(parseISO(`${grant.earnedMonth}-01`), 'MMM yyyy') : grant.issueDate ? format(parseISO(grant.issueDate), 'MMM d, yyyy') : 'Recorded balance'}</td><td>{money(cashRemaining(grant))}{!cashAvailableOn(grant) && <small>Expired / unavailable</small>}</td><td>{editingGrant === grant.id ? <form className="cash-expiry-form" onSubmit={event => { event.preventDefault(); if (!feeDateToISO(expiry)) return; try { onUpdateBenefit(grant.cardId, grant.id, { expirationDate: expiry, isExpirationSet: true }); setError(''); setEditingGrant(null); } catch(failure) {setError((failure as Error).message);} }}><input type="date" required aria-label="Cash expiration" value={expiry} onChange={e => setExpiry(e.target.value)} /><button type="submit" className="wallet-text-button">Save</button><button type="button" className="wallet-text-button" onClick={() => setEditingGrant(null)}>Cancel</button></form> : <button type="button" className="cash-expiry-button" aria-label={`Edit cash expiration for ${grant.earnedMonth || grant.issueDate || grant.id}`} onClick={() => { setEditingGrant(grant.id); setExpiry(grant.expirationDate?.slice(0, 10) ?? ''); }}>{grant.expirationDate ? format(parseISO(grant.expirationDate), 'MMM d, yyyy') : 'Date needed'}</button>}</td></tr>)}</tbody></table></div></Disclosure>
+    <div className="cash-balance-actions">
+      {scope === 'expiry' && <a className="wallet-text-button" href={`#${TABS.CARDS}`}>Manage Bilt Cash</a>}
+      {scope === 'all' && summary.remaining > 0 && <button type="button" className="wallet-text-button cash-redeem-button" aria-expanded={redeeming} onClick={() => { setRedeeming(!redeeming); setError(''); }}>Redeem cash</button>}
+      {scope === 'all' && onAddCash && <AddWelcomeCertificates types={['bilt_cash']} onAdd={onAddCash} />}
+    </div>
+    </div>
+    {scope === 'all' && history.size > 0 && <Disclosure className="cash-redemption-history" label="Redemptions" count={history.size}>{[...history.entries()].sort(([, a], [, b]) => b.date.localeCompare(a.date)).map(([id, redemption]) => <div className="cash-history-row" key={id}><span>{money(redemption.amount)} · {redemption.description}<small>{format(parseISO(redemption.date), 'MMM d, yyyy')}</small></span><button type="button" className="wallet-text-button" onClick={() => { try {
+      const changes=grants.flatMap(grant=>{ const usages=grant.usages.filter(usage=>(usage.redemptionId||usage.id)!==id); return usages.length===grant.usages.length?[]:[{benefitId:grant.id,updates:{usages}}]; });
+      if(changes.length)onUpdateBenefit(first.cardId,changes[0].benefitId,changes[0].updates,changes.slice(1));
+      setError('');
+    } catch(failure){setError((failure as Error).message);} }}>Undo</button></div>)}</Disclosure>}
+    {redeeming && <form className="cash-redemption-form" onSubmit={event => {
+      event.preventDefault(); setError('');
+      try {
+        const allocations = allocateCashRedemption(grants, Number(amount), date, description);
+        const changes = allocations.map(allocation => {
+          const grant = grants.find(item => item.id === allocation.benefitId)!;
+          return { benefitId: grant.id, updates: { usages: [...grant.usages, allocation.usage] } };
+        });
+        if (!changes.length) throw new Error('Enter a positive amount to the nearest cent.');
+        onUpdateBenefit(first.cardId, changes[0].benefitId, changes[0].updates, changes.slice(1));
+        setAmount(''); setDescription(''); setRedeeming(false);
+      } catch (failure) { setError((failure as Error).message); }
+    }}><div className="cash-redemption-fields"><label>Amount<input type="number" min="0.01" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} /></label><label>Redeemed on<input type="date" required max={format(new Date(), 'yyyy-MM-dd')} value={date} onChange={e => setDate(e.target.value)} /></label><label>Note<input value={description} onChange={e => setDescription(e.target.value)} placeholder="e.g. Hotel booking" /></label></div><p>Uses the balance expiring soonest first.</p>{error && <p role="alert">{error}</p>}<div className="wallet-editor-actions"><button type="submit" className="btn btn-primary">Save redemption</button><button type="button" className="wallet-text-button" onClick={() => setRedeeming(false)}>Cancel</button></div></form>}
+  </BenefitTile>;
+}

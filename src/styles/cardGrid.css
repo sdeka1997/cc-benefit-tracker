@@ -1,0 +1,24 @@
+.independent-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1px;
+  grid-auto-flow: row dense;
+  gap: 0 var(--card-grid-gap);
+  align-items: start;
+}
+.independent-card-grid-cell { min-width: 0; grid-column: 1; }
+.independent-card-grid-cell:nth-child(even) { grid-column: 2; }
+.independent-card-grid-cell > .card { margin: 0; }
+@media (max-width: 800px) {
+  .independent-card-grid {
+    grid-template-columns: 1fr;
+    grid-auto-rows: auto;
+    grid-auto-flow: row;
+    gap: var(--card-grid-gap);
+  }
+  .independent-card-grid-cell,
+  .independent-card-grid-cell:nth-child(even) {
+    grid-column: 1;
+    grid-row-end: auto !important;
+  }
+}

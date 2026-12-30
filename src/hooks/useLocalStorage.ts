@@ -1,34 +1,40 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import type { SetStateAction } from 'react';
 
-export function useLocalStorage<T>(key: string, initialValue: T) {
-  // Get from local storage then parse stored json or return initialValue
-  const readValue = (): T => {
-    if (typeof window === 'undefined') {
-      return initialValue;
-    }
-
+export function useLocalStorage<T>(key: string, initialValue: T, validate?: (value: unknown) => void) {
+  const [loaded] = useState(() => {
     try {
       const item = window.localStorage.getItem(key);
-      return item ? JSON.parse(item) : initialValue;
-    } catch (error) {
-      console.warn(`Error reading localStorage key "${key}":`, error);
-      return initialValue;
+      const value = item ? JSON.parse(item) as T : initialValue;
+      validate?.(value);
+      return { value, error: '' };
+    } catch {
+      // Leave the original bytes untouched. Never replace a failed read with []
+      // merely because the component mounted.
+      return { value: initialValue, error: 'The saved device wallet could not be read. Its original data is retained; restore the cloud copy before editing.' };
     }
-  };
-
-  const [storedValue, setStoredValue] = useState<T>(readValue);
-
-  // Persist on change rather than inside the setter, so callers keep React's real
-  // setState — a setter that resolved `prev => ...` against a closed-over value
-  // would drop updates whenever two of them batched into the same render.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(key, JSON.stringify(storedValue));
-    } catch (error) {
-      console.warn(`Error setting localStorage key "${key}":`, error);
+  });
+  const [storedValue, setValue] = useState<T>(loaded.value);
+  const [storageError, setStorageError] = useState(loaded.error);
+  const current = useRef(storedValue);
+  useLayoutEffect(() => { current.current = storedValue; }, [storedValue]);
+  const setStoredValue = useCallback((action: SetStateAction<T>) => {
+    const next = typeof action === 'function' ? (action as (previous: T) => T)(current.current) : action;
+    validate?.(next);
+    if (loaded.error) {
+      const original = window.localStorage.getItem(key);
+      const recoveryKey = `${key}:unreadable-recovery`;
+      if (original && !window.localStorage.getItem(recoveryKey)) {
+        window.localStorage.setItem(recoveryKey, original);
+        if (window.localStorage.getItem(recoveryKey) !== original) throw new Error('Could not preserve the unreadable device copy.');
+      }
     }
-  }, [key, storedValue]);
-
-  return [storedValue, setStoredValue] as const;
+    // Persist before reporting success; a quota/permission error must reach the
+    // invoking form instead of silently discarding its edit on refresh.
+    window.localStorage.setItem(key, JSON.stringify(next));
+    current.current = next;
+    setValue(next);
+    setStorageError('');
+  }, [key, loaded.error, validate]);
+  return [storedValue, setStoredValue, storageError] as const;
 }

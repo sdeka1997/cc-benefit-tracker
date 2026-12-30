@@ -1,4 +1,11 @@
 import { format } from 'date-fns';
+import type { Benefit } from '../types/index';
+
+export function getBenefitScheduleLabel(benefit: Benefit): string {
+  if (!benefit.requiresIssuance) return getFrequencyLabel(benefit.frequency);
+  if (benefit.awardSource === 'annual') return 'Anniversary';
+  return !benefit.unit || benefit.unit === '$' ? 'Issued balance' : 'Issued certificate';
+}
 
 /**
  * Formats a number as USD currency.
@@ -17,7 +24,8 @@ export const formatBenefitValue = (amount: number, unit?: string): string => {
   if (!unit || unit === '$') {
     return formatCurrency(amount);
   }
-  return `${amount} ${unit}`;
+  const singular: Record<string, string> = { awards: 'award', nights: 'night', passes: 'pass', miles: 'mile', points: 'point' };
+  return `${amount} ${amount === 1 ? singular[unit] ?? unit : unit}`;
 };
 
 /**

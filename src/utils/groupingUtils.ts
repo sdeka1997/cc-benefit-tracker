@@ -1,19 +1,22 @@
 import type { CreditCard, Benefit } from '../types/index';
+import { certificateGroupKey } from './certificateGrouping';
+import { parseAnnualFeeDate } from './annualFeeDate';
 import { calculateBenefitMetrics } from './benefitMetrics';
-import { getDisplayCardName } from './stringUtils';
+import { getCardLabel, getCardTitle } from './stringUtils';
 import { isBenefitAvailable } from './cardStatus';
 import { EXPIRY_GROUPS, EXPIRY_ORDER } from '../constants';
 
 export interface AnnualFeeEntry {
   cardId: string;
   cardName: string;
+  cardLastFour?: string;
   amount: number;
   dueDate: Date;
   daysLeft: number;
 }
 
 export interface GroupedBenefits {
-  [key: string]: (Benefit & { cardName: string; cardId: string; annualFeeDate: string })[];
+  [key: string]: (Benefit & { cardName: string; cardLastFour?: string; cardId: string; annualFeeDate: string })[];
 }
 
 /**
@@ -28,13 +31,24 @@ export const groupBenefitsByExpiry = (cards: CreditCard[]): GroupedBenefits => {
     .filter(b => !b.isHidden && isBenefitAvailable(card, b))
     .map(b => ({ 
       ...b, 
-      cardName: getDisplayCardName(card.name, card.issuer), 
+      cardName: getCardTitle(card),
+      cardLastFour: card.details?.lastFour ?? '',
       cardId: card.id, 
       annualFeeDate: card.annualFeeDate
     })));
   
+  const certificateBuckets = new Map<string, { daysLeft: number; isFullyUsed: boolean }>();
+  for (const benefit of allBenefits) {
+    const key = certificateGroupKey(benefit);
+    if (!key) continue;
+    const metrics = calculateBenefitMetrics(benefit, benefit.annualFeeDate);
+    const current = certificateBuckets.get(key);
+    if (!current || (current.isFullyUsed && !metrics.isFullyUsed) || (current.isFullyUsed === metrics.isFullyUsed && metrics.daysLeft < current.daysLeft)) certificateBuckets.set(key, metrics);
+  }
+
   const groups = allBenefits.reduce((acc, b) => {
-    const { daysLeft, isFullyUsed } = calculateBenefitMetrics(b, b.annualFeeDate);
+    const certificateKey = certificateGroupKey(b);
+    const { daysLeft, isFullyUsed } = (certificateKey ? certificateBuckets.get(certificateKey) : undefined) ?? calculateBenefitMetrics(b, b.annualFeeDate);
     
     let group: string = EXPIRY_GROUPS.LATER;
     if (isFullyUsed) group = EXPIRY_GROUPS.FULLY_USED;
@@ -73,7 +87,8 @@ export const groupBenefitsByCategory = (cards: CreditCard[]): GroupedBenefits =>
     .filter(b => !b.isHidden && isBenefitAvailable(card, b))
     .map(b => ({ 
       ...b, 
-      cardName: getDisplayCardName(card.name, card.issuer), 
+      cardName: getCardTitle(card),
+      cardLastFour: card.details?.lastFour ?? '',
       cardId: card.id, 
       annualFeeDate: card.annualFeeDate
     })));
@@ -107,7 +122,7 @@ export const groupAnnualFeesByExpiry = (cards: CreditCard[]): Record<string, Ann
   const entries: AnnualFeeEntry[] = cards
     .filter(card => !card.closedDate && card.annualFeeAmount > 0 && card.isAnnualFeeDateSet && card.annualFeeDate)
     .map(card => {
-      const baseDate = new Date(card.annualFeeDate);
+      const baseDate = parseAnnualFeeDate(card.annualFeeDate);
       // Find the next annual occurrence on or after today
       const nextDate = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
       while (nextDate < today) {
@@ -116,7 +131,8 @@ export const groupAnnualFeesByExpiry = (cards: CreditCard[]): Record<string, Ann
       const daysLeft = Math.ceil((nextDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
       return {
         cardId: card.id,
-        cardName: getDisplayCardName(card.name, card.issuer),
+        cardName: getCardTitle(card),
+        cardLastFour: card.details?.lastFour ?? '',
         amount: card.annualFeeAmount,
         dueDate: nextDate,
         daysLeft,
@@ -143,13 +159,13 @@ export const groupAnnualFeesByExpiry = (cards: CreditCard[]): Record<string, Ann
 export const groupBenefitsByCard = (cards: CreditCard[]): GroupedBenefits => {
   // Alphabetize cards by display name
   const sortedCards = [...cards].sort((a, b) => {
-    const nameA = getDisplayCardName(a.name, a.issuer).toLowerCase();
-    const nameB = getDisplayCardName(b.name, b.issuer).toLowerCase();
+    const nameA = getCardLabel(a).toLowerCase();
+    const nameB = getCardLabel(b).toLowerCase();
     return nameA.localeCompare(nameB);
   });
 
   return sortedCards.reduce((acc, card) => {
-    const displayName = getDisplayCardName(card.name, card.issuer);
+    const displayName = getCardLabel(card);
     const groupKey = `${card.id}|${displayName}`;
     
     // Sort benefits within this card alphabetically by name
@@ -157,7 +173,8 @@ export const groupBenefitsByCard = (cards: CreditCard[]): GroupedBenefits => {
       .filter(b => !b.isHidden && isBenefitAvailable(card, b))
       .map(b => ({ 
         ...b, 
-        cardName: displayName, 
+        cardName: getCardTitle(card),
+        cardLastFour: card.details?.lastFour ?? '',
         cardId: card.id, 
         annualFeeDate: card.annualFeeDate
       })).sort(sortBenefitsByName);

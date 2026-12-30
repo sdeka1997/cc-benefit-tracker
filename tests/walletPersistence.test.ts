@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Window } from 'happy-dom';
+import { createElement, act, useLayoutEffect } from 'react';
+import type { CreditCard } from '../src/types/index.ts';
+const browser=new Window({url:'http://localhost:5173/'});
+Object.assign(globalThis,{window:browser,document:browser.document,HTMLElement:browser.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
+Object.defineProperty(globalThis,'navigator',{configurable:true,value:browser.navigator});
+const {createRoot}=await import('react-dom/client');
+const {useCreditCards}=await import('../src/hooks/useCreditCards.ts');
+const key='cc-benefit-tracker:cards';
+let api:ReturnType<typeof useCreditCards>;
+function Harness(){ const state=useCreditCards();useLayoutEffect(()=>{api=state;});return null; }
+async function mount(){const node=browser.document.createElement('div');browser.document.body.append(node);const root=createRoot(node as unknown as HTMLDivElement);await act(async()=>root.render(createElement(Harness)));return async()=>{await act(async()=>root.unmount());node.remove();};}
+const wallet=():CreditCard[]=>[{id:'account',name:'Account',issuer:'Other',annualFeeAmount:0,annualFeeDate:'',benefits:['first','second'].map(id=>({id,name:'Cash grant',cashCreditType:'bilt_cash',totalAmount:10,usedAmount:0,usages:[],frequency:'anniversary',periodType:'rolling',category:'Other',unit:'$',requiresIssuance:true,isExpirationSet:true,issueDate:'2020-01-01',expirationDate:'2099-01-01',lastResetDate:''}))}];
+
+test('mounting never rewrites an unreadable device wallet; recovery preserves original bytes',async()=>{
+  browser.localStorage.clear();const original='{ broken wallet';browser.localStorage.setItem(key,original);
+  const unmount=await mount();try{
+    assert(api.storageError);assert.equal(browser.localStorage.getItem(key),original);
+    await act(async()=>api.setStoredCards(wallet()));
+    assert.equal(browser.localStorage.getItem(`${key}:unreadable-recovery`),original);
+    assert.equal(api.storageError,'');assert.equal(api.storedCards.length,1);
+  }finally{await unmount();}
+});
+
+test('a multi-grant redemption and undo persist atomically; a rejected grant changes nothing',async()=>{
+  browser.localStorage.clear();browser.localStorage.setItem(key,JSON.stringify(wallet()));
+  const unmount=await mount();try{
+    const valid={id:'redeem-1',amount:5,date:'2026-01-01',description:'Hotel',redemptionId:'together'};
+    const invalid={...valid,id:'redeem-2',amount:11};
+    const before=browser.localStorage.getItem(key);
+    assert.throws(()=>api.updateBenefit('account','first',{usages:[valid]},[{benefitId:'second',updates:{usages:[invalid]}}]));
+    assert.equal(browser.localStorage.getItem(key),before);assert.equal(api.storedCards[0].benefits[0].usages.length,0);
+    await act(async()=>api.updateBenefit('account','first',{usages:[valid]},[{benefitId:'second',updates:{usages:[{...valid,id:'redeem-2'}]}}]));
+    const stored=JSON.parse(browser.localStorage.getItem(key)!) as CreditCard[];
+    assert.deepEqual(stored[0].benefits.map(b=>b.usedAmount),[5,5]);
+    await act(async()=>api.updateBenefit('account','first',{usages:[]},[{benefitId:'second',updates:{usages:[]}}]));
+    assert.deepEqual(api.storedCards[0].benefits.map(b=>b.usedAmount),[0,0]);
+  }finally{await unmount();}
+});
+
+test('sequential mutations in one React batch retain all history and reject a duplicate redemption',async()=>{
+  browser.localStorage.clear();browser.localStorage.setItem(key,JSON.stringify(wallet()));
+  const unmount=await mount();try{
+    await act(async()=>{api.addUsage('account','first',5,'one','2026-01-01');api.addUsage('account','first',5,'two','2026-01-02');});
+    assert.equal(api.storedCards[0].benefits[0].usages.length,2);
+    assert.throws(()=>api.addUsage('account','first',.01,'overspend','2026-01-03'));
+    assert.equal(JSON.parse(browser.localStorage.getItem(key)!)[0].benefits[0].usages.length,2);
+  }finally{await unmount();}
+});

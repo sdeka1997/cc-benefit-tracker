@@ -1,3 +1,4 @@
+import { Disclosure } from './Disclosure';
 import { ArrowRight, Check, ExternalLink } from 'lucide-react';
 import { TRANSFER_PROGRAMS, TRANSFERS_VERIFIED_ON } from '../data/transferPartners';
 import { VALUE_SOURCES } from '../data/transferValues';
@@ -63,27 +64,24 @@ export function TransferDetailsContent({ partner, route, preferences, date, amou
       <div><strong>{value.label}</strong><p>{value.reason}</p></div>
     </div>}
 
-    {value.guidance && selectedRatio && <details className="transfer-disclosure">
-      <summary>Why this value rating?</summary>
+    {value.guidance && selectedRatio && <Disclosure className="transfer-disclosure" label={<>Why this value rating?</>}>
       <p>{value.guidance.watch}</p>
       {value.tone === 'high' && value.guidance.strongValueCase && <p>{value.guidance.strongValueCase}</p>}
       <p>This rating judges redemption value at this transfer ratio, without promotional bonuses. Search convenience alone does not earn a strong rating. Compare the actual cash price minus mandatory award charges against the bank points needed and your card’s other booking options.</p>
       <ul className="transfer-source-list">{value.guidance.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title}<ExternalLink size={12} aria-hidden="true" /></a></li>)}</ul>
       <p>Value review: Dec 24, 2026. Published rules and reporting were reviewed; live award-seat availability was not measured.</p>
-    </details>}
+    </Disclosure>}
 
-    {estimate.evidence && estimate.low !== null && estimate.high !== null && selectedRatio && <details className="transfer-disclosure">
-      <summary>Published value estimates · {valueRangeLabel(estimate.low, estimate.high)} / bank point</summary>
+    {estimate.evidence && estimate.low !== null && estimate.high !== null && selectedRatio && <Disclosure className="transfer-disclosure" label={<>Published value estimates · {valueRangeLabel(estimate.low, estimate.high)} / bank point</>}>
       <p>These benchmarks measure different booking samples. Their spread is not a confidence interval, a quote for your trip or the basis of the color rating.</p>
       {estimate.evidence.note && <p>{estimate.evidence.note}</p>}
       <ul className="transfer-value-sources">{estimate.evidence.observations.map(item => <li key={item.source}><a href={VALUE_SOURCES[item.source].url} target="_blank" rel="noreferrer">{VALUE_SOURCES[item.source].title} <ExternalLink size={11} aria-hidden="true" /></a><span>{item.cents.toFixed(2)}¢ / partner point</span></li>)}</ul>
       {estimate.evidence.observations.some(item => item.source === 'awardwallet') && <p className="transfer-attribution">Point and mile values are calculated and managed by <a href={VALUE_SOURCES.awardwallet.url} target="_blank" rel="noreferrer">AwardWallet</a>.</p>}
-    </details>}
+    </Disclosure>}
 
     {route.changes?.some(change => change.date > date) && <div className="transfer-upcoming-detail">{route.changes.filter(change => change.date > date).map(change => <p key={change.date}><strong>From {dateLabel(change.date)}: {change.after ? ratioLabel(change.after) : 'Transfers end'}.</strong> {change.description}</p>)}</div>}
 
-    <details className="transfer-disclosure">
-      <summary>Transfer rules & notes</summary>
+    <Disclosure className="transfer-disclosure" label={<>Transfer rules & notes</>}>
       {!tiers.length && <p>{program.access}</p>}
       {rules ? <p>Minimum {number(rules.minimum)} {program.currency}; increments of {number(rules.increment)}.</p> : <p>{route.program === 'capital-one' ? 'At least 1,000 miles required. Partner-specific increments need confirmation.' : 'Confirm partner-specific minimums and increments with the issuer.'}</p>}
       {mode === 'send' && rules && selectedRatio && (amount < rules.minimum || amount % rules.increment !== 0) && <p className="transfer-inline-warning">The example amount does not meet this minimum or increment.</p>}
@@ -92,16 +90,16 @@ export function TransferDetailsContent({ partner, route, preferences, date, amou
       {partner.family === 'Avios' && <p>Moving Avios between linked airline accounts is a separate step with its own rules.</p>}
       {partner.family === 'Virgin Points' && <p>Virgin Red and Flying Club share Virgin Points when linked.</p>}
       <p>Confirm award availability before transferring. Transfers are generally irreversible.</p>
-    </details>
+    </Disclosure>
 
-    {(route.changes?.length || route.addedOn) ? <details className="transfer-disclosure"><summary>Change history</summary>
+    {(route.changes?.length || route.addedOn) ? <Disclosure className="transfer-disclosure" label={<>Change history</>}>
       {route.addedOn && <p><strong>{dateLabel(route.addedOn)}:</strong> Direct transfers added.</p>}
       {route.changes?.map(change => <p key={change.date}><strong>{dateLabel(change.date)}:</strong> {change.before ? ratioLabel(change.before) : 'Unavailable'} → {change.after ? ratioLabel(change.after) : 'Transfers ended'}. {change.description}</p>)}
-    </details> : null}
+    </Disclosure> : null}
 
-    <details className="transfer-disclosure"><summary>Transfer evidence & sources ({sources.length})</summary>
+    <Disclosure className="transfer-disclosure" label="Transfer evidence & sources" count={sources.length}>
       <p>Transfer rates reviewed {dateLabel(TRANSFERS_VERIFIED_ON)} · US programs</p>
       <ul className="transfer-source-list">{sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title}<ExternalLink size={12} aria-hidden="true" /></a></li>)}</ul>
-    </details>
+    </Disclosure>
   </>;
 }

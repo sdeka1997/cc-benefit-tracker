@@ -47,4 +47,4 @@ The catalog is maintained in `src/data/transferPartners.ts`. Its verification da
 of the date used to preview scheduled rates; it is not a live feed. Partner-specific increments
 that have not been verified are left unknown instead of being guessed by the reverse calculator.
 
-The Firebase web config is checked in, so there's nothing to configure locally.
+The Firebase web config is checked in. Google sign-in also requires your hostname in Firebase Authentication's authorized-domain list; see [local and preview sign-in](docs/local-preview-auth.md).

@@ -1,7 +1,7 @@
-import { addMonths, endOfDay, parseISO, startOfDay } from 'date-fns';
+import { endOfDay, parseISO, startOfDay, format } from 'date-fns';
 import type { Benefit, CreditCard } from '../types/index';
-import { DEFAULT_INTERVALS } from '../constants';
-import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
+import { annualAwardPeriod } from './annualAward';
+import { withAccountBenefitRules } from './benefitRules';
 
 /**
  * On a closed card, recurring perks stop. The only things that survive are
@@ -10,33 +10,37 @@ import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
  * that was current when the card was closed, and never roll forward.
  */
 export const getClosedCardBenefitExpiry = (benefit: Benefit, closedDate: string): Date | null => {
-  if (benefit.frequency !== 'anniversary' || !benefit.isExpirationSet || !benefit.expirationDate) {
-    return null;
-  }
-  const closed = parseISO(closedDate);
-  const interval = benefit.resetIntervalMonths || DEFAULT_INTERVALS.ANNUAL_ROLLING;
-  let expiry = parseISO(benefit.expirationDate);
-  while (endOfDay(expiry) < closed) {
-    expiry = addMonths(expiry, interval);
-  }
-  return expiry;
-};
-
-/**
- * Whether a benefit belongs on the card's current template. Benefits a template
- * no longer lists are kept in storage (see normalizeCard) but not shown.
- */
-const isBenefitInTemplate = (card: CreditCard, benefit: Benefit): boolean => {
-  if (benefit.isCustom) return true;
-  const template = PREPOPULATED_CARDS.find(p => p.id === card.templateId);
-  if (!template) return true;
-  return template.benefits.some(t => t.name === benefit.name);
+  void closedDate;
+  return benefit.requiresIssuance && benefit.isExpirationSet && benefit.expirationDate ? parseISO(benefit.expirationDate) : null;
 };
 
 /** Whether a benefit can still be used, given the card's template and open/closed status. */
 export const isBenefitAvailable = (card: CreditCard, benefit: Benefit): boolean => {
-  if (!isBenefitInTemplate(card, benefit)) return false;
+  if (benefit.manualOnly || benefit.scheduleOnly) return false;
+  if (benefit.offerEndsOn && endOfDay(parseISO(benefit.offerEndsOn)) < new Date()) return false;
+  const scheduledEndsOn = withAccountBenefitRules(card, benefit).scheduledEndsOn;
+  if (scheduledEndsOn && startOfDay(parseISO(scheduledEndsOn)) <= new Date()) return false;
+  if (benefit.startsAfterFirstAnniversary && !annualAwardPeriod(card.details?.openedOn, new Date(), card.details?.anniversaryOn)?.eligible) return false;
+  // Only an explicitly assigned annual certificate replaces this year's pending benefit.
+  // Welcome awards, unknown legacy origins, and prior years never suppress a renewal.
+  const annualPeriod = benefit.annualCardBenefit ? annualAwardPeriod(card.details?.openedOn, new Date(), card.details?.anniversaryOn) : null;
+  if (annualPeriod && benefit.annualCardBenefit && !benefit.requiresIssuance && card.benefits.some(existing =>
+    existing.id !== benefit.id && existing.requiresIssuance && existing.isExpirationSet && existing.expirationDate && existing.awardSource === 'annual' &&
+    existing.annualAwardPeriodStart === format(annualPeriod.start, 'yyyy-MM-dd') &&
+    existing.certificateType === benefit.certificateType && existing.certificatePointLimit === benefit.certificatePointLimit
+  )) return false;
+  if (benefit.requiresIssuance) {
+    if (!benefit.isExpirationSet || !benefit.expirationDate) return false;
+    if (benefit.issueDate && startOfDay(parseISO(benefit.issueDate)) > new Date()) return false;
+    const expiry = parseISO(benefit.expirationDate);
+    return Number.isFinite(expiry.getTime()) && endOfDay(expiry) >= startOfDay(new Date());
+  }
   if (!card.closedDate) return true;
   const expiry = getClosedCardBenefitExpiry(benefit, card.closedDate);
   return expiry !== null && endOfDay(expiry) >= startOfDay(new Date());
 };
+
+/** Wallet configuration includes scheduled perks even before they become usable. */
+export const getManagedBenefits = (card: CreditCard): Benefit[] => card.benefits.filter(benefit =>
+   !benefit.manualOnly && (isBenefitAvailable(card, benefit) || (!card.closedDate && (benefit.scheduleOnly || benefit.annualCardBenefit)))
+);

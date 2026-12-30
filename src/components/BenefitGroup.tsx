@@ -1,10 +1,17 @@
+import { IndependentCardGrid } from './IndependentCardGrid';
+import type { BenefitUpdateHandler } from '../utils/benefitUpdates';
 import React from 'react';
 import { ChevronDown, ChevronUp, Clock, CreditCard as CardIcon } from 'lucide-react';
 import { addDays } from 'date-fns';
+import { CardAccountLabel } from './CardAccountLabel';
+import { CertificateGroupCard } from './CertificateGroupCard';
+import { CashBalanceCard } from './CashBalanceCard';
+import { certificateDisplayItems } from '../utils/certificateGrouping';
 import { BenefitItem } from './BenefitItem';
 import { getStatusColor } from '../utils/dateUtils';
-import { calculateBenefitMetrics, needsAnniversaryDate } from '../utils/benefitMetrics';
-import type { Benefit } from '../types/index';
+import { calculateBenefitMetrics } from '../utils/benefitMetrics';
+import { benefitDateNeeded } from '../utils/benefitRules';
+import type { WelcomeCertificateInput } from '../utils/certificates';
 import type { GroupedBenefits, AnnualFeeEntry } from '../utils/groupingUtils';
 
 interface BenefitGroupProps {
@@ -19,7 +26,8 @@ interface BenefitGroupProps {
   annualFees?: AnnualFeeEntry[];
   onAddUsage: (cardId: string, bId: string, amt: number, desc: string, date: string) => void;
   onDeleteUsage: (cardId: string, bId: string, uId: string) => void;
-  onUpdateBenefit: (cardId: string, bId: string, updates: Partial<Benefit>) => void;
+  onUpdateBenefit: BenefitUpdateHandler;
+  onAddCertificates?: (id: string, input: WelcomeCertificateInput) => void;
 }
 
 export const BenefitGroup: React.FC<BenefitGroupProps> = ({
@@ -34,10 +42,10 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
   annualFees,
   onAddUsage,
   onDeleteUsage,
-  onUpdateBenefit
+  onUpdateBenefit,
+  onAddCertificates
 }) => {
-  const [_, name] = groupKey.includes('|') ? groupKey.split('|') : [null, groupKey];
-  const groupName = name || groupKey;
+  const groupName = groupKey.includes('|') ? groupKey.slice(groupKey.indexOf('|') + 1) : groupKey;
 
   let groupRemaining = 0;
   benefits.forEach(b => {
@@ -52,13 +60,23 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
     return 'var(--status-green)'; 
   };
 
+  const renderBenefits = (items: GroupedBenefits[string]) => certificateDisplayItems(items).map(item => item.kind === 'certificates'
+    ? <CertificateGroupCard key={item.key} certificates={item.certificates} onAddUsage={onAddUsage} onDeleteUsage={onDeleteUsage} onUpdateBenefit={onUpdateBenefit} />
+    : item.kind === 'cash' ? <CashBalanceCard key={item.key} grants={item.grants} scope={isByExpiry ? 'expiry' : 'all'} onUpdateBenefit={onUpdateBenefit} onAddCash={onAddCertificates ? input => onAddCertificates(item.grants[0].cardId, input) : undefined} />
+    : <BenefitCard key={`${item.benefit.cardId}:${item.benefit.id}`} b={item.benefit} hideCardLabel={hideCardLabel} isByExpiry={isByExpiry} showGlobalExpiryDate={showGlobalExpiryDate} onToggleExpiry={onToggleExpiry} onAddUsage={onAddUsage} onDeleteUsage={onDeleteUsage} onUpdateBenefit={onUpdateBenefit} />);
+
+  const feeCards = annualFees?.map(fee => <AnnualFeeCard
+    key={`fee-${fee.cardId}`} fee={fee}
+    showGlobalExpiryDate={showGlobalExpiryDate} onToggleExpiry={onToggleExpiry}
+  />);
+
   return (
     <div style={{ marginBottom: '2rem' }}>
       <div className="group-header" style={{ justifyContent: 'space-between', display: 'flex', width: '100%' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer' }} onClick={onToggle}>
           {isCollapsed ? <ChevronDown size={20} /> : <ChevronUp size={20} />}
           <span style={{ textTransform: 'capitalize', fontWeight: 'bold' }}>{groupName}</span>
-          {groupName !== 'Fully Used' && benefits.length > 0 && (
+          {groupName !== 'Fully Used' && benefits.some(b => !b.unit || b.unit === '$') && (
             <span className="badge" style={{ backgroundColor: getHeaderStatusColor(), color: 'var(--text-main)', border: 'none', fontWeight: 'bold' }}>
               ${groupRemaining.toFixed(2)} remaining
             </span>
@@ -67,58 +85,20 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
       </div>
       
       {!isCollapsed && (
-        <div className="card-grid">
-          {groupName === 'Travel' ? (
-            // Nested grouping for Travel
-            ['Air Travel', 'Lodging', 'Travel Credit'].map(subCat => {
+        <div className="benefit-group-content">
+          {groupName === 'Travel' ? <>
+            {['Air Travel', 'Lodging', 'Travel Credit'].map(subCat => {
               const subBenefits = benefits.filter(b => b.category === subCat);
-              if (subBenefits.length === 0) return null;
-              
-              return (
-                <React.Fragment key={subCat}>
-                  <div style={{ gridColumn: '1 / -1', marginTop: '1rem', marginBottom: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
-                    <h5 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{subCat}</h5>
-                  </div>
-                  {subBenefits.map(b => (
-                    <BenefitCard 
-                      key={b.id} 
-                      b={b} 
-                      hideCardLabel={hideCardLabel} 
-                      isByExpiry={isByExpiry} 
-                      showGlobalExpiryDate={showGlobalExpiryDate} 
-                      onToggleExpiry={onToggleExpiry}
-                      onAddUsage={onAddUsage}
-                      onDeleteUsage={onDeleteUsage}
-                      onUpdateBenefit={onUpdateBenefit}
-                    />
-                  ))}
-                </React.Fragment>
-              );
-            })
-          ) : (
-            // Standard flat grouping for others
-            benefits.map(b => (
-              <BenefitCard
-                key={b.id}
-                b={b}
-                hideCardLabel={hideCardLabel}
-                isByExpiry={isByExpiry}
-                showGlobalExpiryDate={showGlobalExpiryDate}
-                onToggleExpiry={onToggleExpiry}
-                onAddUsage={onAddUsage}
-                onDeleteUsage={onDeleteUsage}
-                onUpdateBenefit={onUpdateBenefit}
-              />
-            ))
-          )}
-          {annualFees && annualFees.map(fee => (
-            <AnnualFeeCard
-              key={`fee-${fee.cardId}`}
-              fee={fee}
-              showGlobalExpiryDate={showGlobalExpiryDate}
-              onToggleExpiry={onToggleExpiry}
-            />
-          ))}
+              if (!subBenefits.length) return null;
+              return <section key={subCat}>
+                <div style={{ marginTop: '1rem', marginBottom: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
+                  <h5 style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{subCat}</h5>
+                </div>
+                <IndependentCardGrid gap={24}>{renderBenefits(subBenefits)}</IndependentCardGrid>
+              </section>;
+            })}
+            {!!feeCards?.length && <IndependentCardGrid gap={24}>{feeCards}</IndependentCardGrid>}
+          </> : <IndependentCardGrid gap={24}>{renderBenefits(benefits)}{feeCards}</IndependentCardGrid>}
         </div>
       )}
     </div>
@@ -141,7 +121,7 @@ const AnnualFeeCard: React.FC<AnnualFeeCardProps> = ({ fee, showGlobalExpiryDate
       backgroundColor: 'rgba(245, 158, 11, 0.04)',
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{fee.cardName}</div>
+        <CardAccountLabel name={fee.cardName} lastFour={fee.cardLastFour} />
         <span
           className="badge"
           style={{ color: statusColor, display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.65rem', cursor: 'pointer', userSelect: 'none' }}
@@ -165,14 +145,14 @@ const AnnualFeeCard: React.FC<AnnualFeeCardProps> = ({ fee, showGlobalExpiryDate
 };
 
 interface BenefitCardProps {
-  b: any;
+  b: GroupedBenefits[string][number];
   hideCardLabel: boolean;
   isByExpiry: boolean;
   showGlobalExpiryDate: boolean;
   onToggleExpiry: () => void;
-  onAddUsage: any;
-  onDeleteUsage: any;
-  onUpdateBenefit: any;
+  onAddUsage: BenefitGroupProps['onAddUsage'];
+  onDeleteUsage: BenefitGroupProps['onDeleteUsage'];
+  onUpdateBenefit: BenefitGroupProps['onUpdateBenefit'];
 }
 
 const BenefitCard: React.FC<BenefitCardProps> = ({
@@ -187,8 +167,8 @@ const BenefitCard: React.FC<BenefitCardProps> = ({
 }) => {
   const { daysLeft, isFullyUsed, expiryDate } = calculateBenefitMetrics(b, b.annualFeeDate);
   const hasHeader = !hideCardLabel || isByExpiry;
-  const needsInfo = needsAnniversaryDate(b) && !b.isExpirationSet;
-  const resetDate = addDays(expiryDate, 1);
+  const needsInfo = benefitDateNeeded(b);
+  const resetDate = expiryDate ? addDays(expiryDate, 1) : null;
 
   return (
     <div className="card" style={{ 
@@ -200,10 +180,8 @@ const BenefitCard: React.FC<BenefitCardProps> = ({
     }}>
       {hasHeader && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px' }}>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            {!hideCardLabel ? b.cardName : ''}
-          </div>
-          {!needsInfo && (
+          {!hideCardLabel && <CardAccountLabel name={b.cardName} lastFour={b.cardLastFour} />}
+          {needsInfo ? <span className="badge">Date needed</span> : (
             <span 
               className="badge" 
               style={{ 
@@ -220,12 +198,12 @@ const BenefitCard: React.FC<BenefitCardProps> = ({
             >
               <Clock size={10} />
               {isFullyUsed 
-                ? `Available on ${resetDate.toLocaleDateString()}`
+                ? b.requiresIssuance ? 'Used' : resetDate ? `Available on ${resetDate.toLocaleDateString()}` : 'Date needed'
                 : b.frequency === 'interval'
                   ? 'Available now'
                   : (showGlobalExpiryDate)
-                    ? expiryDate.toLocaleDateString()
-                    : `${daysLeft}d left`
+                    ? expiryDate?.toLocaleDateString() ?? 'No expiration'
+                    : Number.isFinite(daysLeft) ? `${daysLeft}d left` : 'No expiration'
               }
             </span>
           )}

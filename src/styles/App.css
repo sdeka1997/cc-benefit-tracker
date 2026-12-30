@@ -1,3 +1,5 @@
+@import './cardGrid.css';
+
 :root {
   --primary: #2563eb;
   --bg-color: #f8fafc;

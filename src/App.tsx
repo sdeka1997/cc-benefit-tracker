@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { CreditCard as CardIcon, ShieldCheck, RefreshCw, LogOut } from 'lucide-react';
 import { BenefitGroup } from './components/BenefitGroup';
+import { CashEntryCards } from './components/CashEntryCards';
 import { HeaderStats } from './components/HeaderStats';
 import { NavigationTabs } from './components/NavigationTabs';
 import { ProfileView } from './components/ProfileView';
@@ -18,37 +19,23 @@ function App() {
   const { 
     cards, 
     storedCards,
+    storageError,
     setStoredCards,
+    updateCardDetails,
     deleteCard, 
     closeCard,
     reopenCard,
-    updateAnnualFeeDate, 
-    deleteAnniversary, 
     syncCards, 
     addUsage, 
     deleteUsage, 
     addBenefit,
+    addCertificates,
     updateBenefit
   } = useCreditCards();
 
-  const { user, settings, syncStatus, loginWithGoogle, logout, updateSettings } = useCloudSync(storedCards, setStoredCards);
+  const { user, settings, syncStatus, syncError, conflict, useCloudCopy, downloadDeviceCopy, retrySync, loginWithGoogle, logout, updateSettings } = useCloudSync(storedCards, setStoredCards, storageError);
 
-  // Auto-persist normalized changes back to stored state
-  // This ensures that template updates (e.g. benefit removal/renaming) are pushed to the cloud
-  useEffect(() => {
-    if (storedCards.length > 0 && cards.length > 0) {
-      const storedJson = JSON.stringify(storedCards);
-      const normalizedJson = JSON.stringify(cards);
-      
-      if (storedJson !== normalizedJson) {
-        // Use a small delay to avoid race conditions during initial load/sync
-        const timeout = setTimeout(() => {
-          setStoredCards(cards);
-        }, 500);
-        return () => clearTimeout(timeout);
-      }
-    }
-  }, [cards, storedCards, setStoredCards]);
+  // Catalog normalization is a read model, not an automatic write to saved accounts.
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   
@@ -141,12 +128,12 @@ function App() {
       return (
         <ProfileView 
           cards={cards}
+          onUpdateCardDetails={updateCardDetails}
           onDeleteCard={deleteCard}
           onCloseCard={closeCard}
           onReopenCard={reopenCard}
-          onUpdateAnnualFeeDate={updateAnnualFeeDate}
-          onDeleteAnniversary={deleteAnniversary}
           onAddBenefit={addBenefit}
+          onAddCertificates={addCertificates}
           onUpdateBenefit={updateBenefit}
           setIsModalOpen={setIsModalOpen}
         />
@@ -170,7 +157,7 @@ function App() {
           })
       : Object.keys(groupedBenefits);
 
-    return allGroupKeys.map(groupKey => (
+    return <>{activeTab !== TABS.EXPIRING && <CashEntryCards cards={cards} onAddCertificates={addCertificates} onUpdateBenefit={updateBenefit} />}{allGroupKeys.map(groupKey => (
       <BenefitGroup
         key={groupKey}
         groupKey={groupKey}
@@ -185,8 +172,9 @@ function App() {
         onAddUsage={addUsage}
         onDeleteUsage={deleteUsage}
         onUpdateBenefit={updateBenefit}
+        onAddCertificates={addCertificates}
       />
-    ));
+    ))}</>;
   };
 
   return (
@@ -202,8 +190,8 @@ function App() {
           {user && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                <ShieldCheck size={14} color="var(--success)" />
-                Cloud Synced
+                <ShieldCheck size={14} color={syncStatus === 'synced' ? 'var(--success)' : 'var(--text-muted)'} />
+                {syncStatus === 'synced' ? 'Cloud synced' : syncStatus === 'error' ? 'Sync needs attention' : syncStatus === 'offline' ? 'Offline · saved on this device' : 'Syncing…'}
               </div>
               <button 
                 onClick={logout}
@@ -229,6 +217,8 @@ function App() {
         />
       )}
 
+      {storageError && <div className="sync-review" role="alert">{storageError}</div>}
+      {syncError && <div className="sync-review" role="alert"><p>{conflict ? 'Changes conflict with another device. Cloud data has not been overwritten; this device’s pending copy is preserved.' : syncError}</p><div className="wallet-editor-actions"><button className="btn btn-outline" onClick={downloadDeviceCopy}>Download this device’s copy</button>{conflict ? <button className="btn btn-outline" onClick={useCloudCopy}>Use cloud copy</button> : <button className="btn btn-outline" onClick={retrySync}>Retry sync</button>}</div></div>}
       {renderContent()}
       
       {isModalOpen && (

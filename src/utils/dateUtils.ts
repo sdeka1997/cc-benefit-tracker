@@ -1,144 +1,82 @@
-import { 
-  endOfYear, 
-  differenceInDays, 
-  isAfter,
-  addYears,
-  addMonths,
-  isBefore,
-  parseISO,
-  startOfMonth,
-  startOfQuarter,
-  startOfYear,
-  addQuarters,
-  subDays,
-  startOfDay,
-  endOfDay
-} from 'date-fns';
+import { addMonths, addQuarters, addYears, differenceInDays, endOfDay, isAfter, isValid, parseISO, startOfDay, startOfMonth, startOfQuarter, startOfYear, subDays } from 'date-fns';
 import type { Benefit } from '../types/index';
-import { STATUS_COLORS, DEFAULT_INTERVALS } from '../constants';
-
+import { annualAwardPeriod } from './annualAward';
+import { STATUS_COLORS } from '../constants';
 export { parseISO, isAfter };
 
-export const getPeriodStartDate = (benefit: Benefit, cardAnnualFeeDateStr?: string): Date => {
-  const now = new Date();
-  const frequency = benefit.frequency.toLowerCase();
+export function savedDate(value?: string): Date | null {
+  if (!value || typeof value !== 'string') return null;
+  const date = parseISO(value);
+  return isValid(date) ? date : null;
+}
+const intervalMonths = (benefit: Benefit) => Number.isInteger(benefit.resetIntervalMonths) && benefit.resetIntervalMonths! > 0 ? benefit.resetIntervalMonths! : null;
 
-  if (frequency === 'anniversary') {
-    let baseDate: Date;
-    // Prioritize benefit-specific expiration date if set
-    if (benefit.expirationDate && benefit.expirationDate !== '') {
-      const parsed = parseISO(benefit.expirationDate);
-      baseDate = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12, 0, 0);
-    } else if (cardAnnualFeeDateStr && cardAnnualFeeDateStr !== '') {
-      // Fallback to card's annual fee date if benefit specific expiration is not set
-      const parsed = parseISO(cardAnnualFeeDateStr);
-      baseDate = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12, 0, 0);
-    } else {
-      baseDate = now;
-    }
-    
-    const intervalMonths = benefit.resetIntervalMonths || DEFAULT_INTERVALS.ANNUAL_ROLLING;
-    
-    // Find the current period by finding the earliest anniversary (baseDate + n * interval)
-    // that is >= today (meaning today is the expiration day or before).
-    let checkDate = baseDate;
-    if (isBefore(endOfDay(checkDate), now)) {
-        // Anchor is in the past, move forward to find the NEXT expiration
-        while (isBefore(endOfDay(checkDate), now)) {
-            checkDate = addMonths(checkDate, intervalMonths);
-        }
-    } else {
-        // Anchor is in the future, move backward to find the EARLIEST expiration that is >= now
-        while (isAfter(endOfDay(addMonths(checkDate, -intervalMonths)), now)) {
-            checkDate = addMonths(checkDate, -intervalMonths);
-        }
-    }
-    
-    // checkDate is now the expiration date of the current period.
-    // The start date is one interval before that.
-    return addMonths(checkDate, -intervalMonths);
+/** Unknown receipt dates remain unknown; expiration is never used to invent issuance. */
+export const getPeriodStartDate = (benefit: Benefit, _legacyFeeDate?: string, now = new Date()): Date | null => {
+  if (benefit.requiresIssuance) return savedDate(benefit.issueDate) ?? savedDate(benefit.annualAwardPeriodStart);
+  if (benefit.startsAfterFirstAnniversary) return annualAwardPeriod(benefit.scheduleOpenedOn, now, benefit.accountAnniversary)?.start ?? null;
+  if (benefit.frequency === 'anniversary') {
+    const anchor = savedDate(benefit.accountAnniversary);
+    // Old recurring records may have an explicit period-end anchor. Preserve it,
+    // but never fall back to a fee date or today's date.
+    const legacyEnd = benefit.isExpirationSet ? savedDate(benefit.expirationDate) : null;
+    if (!anchor && !legacyEnd) return null;
+    const months = intervalMonths(benefit) ?? 12;
+    let start = startOfDay(anchor ?? addMonths(legacyEnd!, -months));
+    while (start > now) start = addMonths(start, -months);
+    while (addMonths(start, months) <= now) start = addMonths(start, months);
+    return start;
   }
-
-  if (frequency === 'interval') {
-    if (benefit.usages.length > 0) {
-      const lastUsage = benefit.usages.reduce((prev, curr) => 
-        isAfter(parseISO(curr.date), parseISO(prev.date)) ? curr : prev
-      );
-      return parseISO(lastUsage.date);
-    }
-    return new Date(0);
+  if (benefit.frequency === 'interval') {
+    const dates = benefit.usages.map(usage => savedDate(usage.date)).filter((date): date is Date => !!date && date <= endOfDay(now));
+    return dates.length ? new Date(Math.max(...dates.map(date => date.getTime()))) : null;
   }
-
-  // Calendar logic (default)
-  switch (frequency) {
-    case 'monthly':
-      return startOfMonth(now);
-    case 'quarterly':
-      return startOfQuarter(now);
-    case 'semi annually':
-    case 'semi_annually':
-      const midYear = new Date(now.getFullYear(), 6, 1); // July 1st
-      return isAfter(now, midYear) ? midYear : startOfYear(now);
-    case 'annually':
-      return startOfYear(now);
-    default:
-      return startOfYear(now);
+  switch (benefit.frequency) {
+    case 'monthly': return startOfMonth(now);
+    case 'quarterly': return startOfQuarter(now);
+    case 'semi_annually': return new Date(now.getFullYear(), now.getMonth() < 6 ? 0 : 6, 1);
+    case 'annually': return startOfYear(now);
+    default: return null;
   }
 };
 
-export const calculateCurrentUsedAmount = (benefit: Benefit, cardAnnualFeeDateStr?: string): number => {
-  const periodStart = getPeriodStartDate(benefit, cardAnnualFeeDateStr);
-  const currentPeriodUsages = benefit.usages.filter(u => {
-    const usageDate = parseISO(u.date);
-    return isAfter(usageDate, periodStart) || usageDate.getTime() === periodStart.getTime();
-  });
-  return currentPeriodUsages.reduce((sum, u) => sum + u.amount, 0);
-};
-
-export const getPeriodEndDate = (benefit: Benefit, cardAnnualFeeDateStr?: string): Date => {
-  const startDate = getPeriodStartDate(benefit, cardAnnualFeeDateStr);
-  const frequency = benefit.frequency.toLowerCase();
-  const now = new Date();
-  
-  switch (frequency) {
-    case 'monthly':
-      return subDays(addMonths(startDate, 1), 1);
-    case 'quarterly':
-      return subDays(addQuarters(startDate, 1), 1);
-    case 'semi_annually':
-    case 'semi annually':
-      return subDays(addMonths(startDate, 6), 1);
-    case 'annually':
-      return subDays(addYears(startDate, 1), 1);
-    case 'anniversary':
-      const interval = benefit.resetIntervalMonths || DEFAULT_INTERVALS.ANNUAL_ROLLING;
-      return addMonths(startDate, interval);
-    case 'interval':
-      if (benefit.usages.length > 0 && benefit.resetIntervalMonths) {
-        const lastUsage = benefit.usages.reduce((prev, curr) => 
-          isAfter(parseISO(curr.date), parseISO(prev.date)) ? curr : prev
-        );
-        return subDays(addMonths(parseISO(lastUsage.date), benefit.resetIntervalMonths), 1);
-      } else if (benefit.resetIntervalMonths) {
-          return addYears(now, 10);
-      }
-      return addYears(now, 4);
-    default:
-      return endOfYear(now);
+/** Null means no known deadline, not an arbitrary date years in the future. */
+export const getPeriodEndDate = (benefit: Benefit, legacyFeeDate?: string, now = new Date()): Date | null => {
+  let end: Date | null = null;
+  const start = getPeriodStartDate(benefit, legacyFeeDate, now);
+  if (benefit.requiresIssuance) end = benefit.isExpirationSet ? savedDate(benefit.expirationDate) : null;
+  else if (benefit.annualCardBenefit && benefit.certificateType) end = benefit.isExpirationSet ? savedDate(benefit.expirationDate) : null;
+  else if (start) switch (benefit.frequency) {
+    case 'monthly': end = subDays(addMonths(start, 1), 1); break;
+    case 'quarterly': end = subDays(addQuarters(start, 1), 1); break;
+    case 'semi_annually': end = subDays(addMonths(start, 6), 1); break;
+    case 'annually': end = subDays(addYears(start, 1), 1); break;
+    case 'anniversary': end = subDays(addMonths(start, intervalMonths(benefit) ?? 12), 1); break;
+    case 'interval': if (intervalMonths(benefit)) end = subDays(addMonths(start, intervalMonths(benefit)!), 1); break;
   }
+  const offerEnd = savedDate(benefit.offerEndsOn);
+  const transitionDate = savedDate(benefit.scheduledEndsOn);
+  const transitionEnd = transitionDate ? subDays(transitionDate, 1) : null;
+  for (const limit of [offerEnd, transitionEnd]) if (limit && (!end || limit < end)) end = limit;
+  return end;
 };
 
-export const getDaysRemaining = (benefit: Benefit, cardAnnualFeeDateStr?: string): number => {
-  const now = new Date();
-  const end = getPeriodEndDate(benefit, cardAnnualFeeDateStr);
-  // Compare the end of the expiration day with the start of today.
-  // This ensures that if today is the expiration day, the user has until 11:59:59 PM to use it.
-  return Math.max(0, differenceInDays(endOfDay(end), startOfDay(now)));
+export const calculateCurrentUsedAmount = (benefit: Benefit, legacyFeeDate?: string, now = new Date()): number => {
+  const valid = benefit.usages.filter(usage => Number.isFinite(usage.amount) && usage.amount > 0 && !!savedDate(usage.date) && savedDate(usage.date)! <= endOfDay(now));
+  if (benefit.requiresIssuance) return valid.reduce((sum, usage) => sum + usage.amount, 0);
+  const start = getPeriodStartDate(benefit, legacyFeeDate, now);
+  const end = getPeriodEndDate(benefit, legacyFeeDate, now);
+  if (benefit.frequency === 'interval' && end && endOfDay(end) < now) return 0;
+  if (!start) return 0;
+  return valid.filter(usage => savedDate(usage.date)! >= startOfDay(start) && (!end || savedDate(usage.date)! <= endOfDay(end))).reduce((sum, usage) => sum + usage.amount, 0);
 };
 
+export const getDaysRemaining = (benefit: Benefit, legacyFeeDate?: string): number => {
+  const end = getPeriodEndDate(benefit, legacyFeeDate);
+  return end ? Math.max(0, differenceInDays(endOfDay(end), startOfDay(new Date()))) : Infinity;
+};
 export const getStatusColor = (days: number, isFullyUsed?: boolean): string => {
-  if (isFullyUsed) return STATUS_COLORS.DANGER;
-  if (days <= 7) return STATUS_COLORS.DANGER;
+  if (isFullyUsed || days <= 7) return STATUS_COLORS.DANGER;
   if (days <= 14) return STATUS_COLORS.WARNING;
   return STATUS_COLORS.SUCCESS;
 };

@@ -30,7 +30,7 @@ export const calculateDashboardStats = (cards: CreditCard[]): DashboardStats => 
   })));
 
   const nextExpiryBenefit = allBenefits
-    .filter(b => calculateBenefitMetrics(b, b.annualFeeDate).remaining > 0)
+    .filter(b => b.frequency !== 'interval' && calculateBenefitMetrics(b, b.annualFeeDate).remaining > 0)
     .sort((a, b) => calculateBenefitMetrics(a, a.annualFeeDate).daysLeft - calculateBenefitMetrics(b, b.annualFeeDate).daysLeft)[0];
 
   const nextExpiryDays = nextExpiryBenefit ? calculateBenefitMetrics(nextExpiryBenefit, nextExpiryBenefit.annualFeeDate).daysLeft : null;
