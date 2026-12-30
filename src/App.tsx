@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { Fragment, useState, useMemo, useEffect } from 'react';
 import { CreditCard as CardIcon, ShieldCheck, RefreshCw, LogOut } from 'lucide-react';
 import { BenefitGroup } from './components/BenefitGroup';
 import { CashEntryCards } from './components/CashEntryCards';
@@ -220,10 +220,10 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
 
       {storageError && <div className="sync-review" role="alert">{storageError}</div>}
       {syncError && <div className="sync-review" role="alert"><p>{conflict ? 'Changes conflict with another device. Cloud data has not been overwritten; this device’s pending copy is preserved.' : syncError}</p><div className="wallet-editor-actions">{walletReady && <button className="btn btn-outline" onClick={downloadDeviceCopy}>Download this device’s copy</button>}{conflict ? <button className="btn btn-outline" onClick={useCloudCopy}>Use cloud copy</button> : <button className="btn btn-outline" onClick={retrySync}>Retry sync</button>}</div></div>}
-      {renderContent()}
+      <Fragment key={user?.uid}>{renderContent()}</Fragment>
 
       {isModalOpen && walletReady && (
-        <AddCardModal
+        <AddCardModal key={user?.uid}
           onClose={() => setIsModalOpen(false)}
           currentCards={cards}
           onAdd={addCards}

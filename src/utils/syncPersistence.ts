@@ -1,6 +1,6 @@
 import type { CreditCard, UserData, UserSettings } from '../types/index';
 import type { SyncState } from './syncMerge';
-import { assertWalletShape } from './structuralData';
+import { assertWalletShape, canonicalJson } from './structuralData';
 
 export const DEFAULT_SYNC_SETTINGS: UserSettings = { showGlobalExpiryDate: false };
 export const SYNC_OWNER_KEY = 'cc-benefit-tracker:owner';
@@ -50,6 +50,53 @@ export function parseCloudState(data?: Partial<UserData>, previous?: SyncState |
   return { cards, settings: { ...DEFAULT_SYNC_SETTINGS, ...data?.settings } };
 }
 
+// Capture the storage values this tab has acknowledged. Local card edits are
+// synchronous, so compare those against the latest wallet instead of the copy
+// at subscription time. The first snapshot also guards an unclaimed cache.
+export function watchCheckpoint(storage: DeviceStorage, uid: string) {
+  const owner = storage.getItem(SYNC_OWNER_KEY);
+  const cards = storage.getItem(WALLET_STORAGE_KEY);
+  const settings = storage.getItem(syncSettingsKey(uid));
+  const base = storage.getItem(syncBaseKey(uid));
+  return (editedCards?: CreditCard[]) => {
+    const current = storage.getItem(WALLET_STORAGE_KEY);
+    const sameWallet = editedCards
+      ? current !== null && canonicalJson(JSON.parse(current)) === canonicalJson(editedCards)
+      : current === cards;
+    if (!sameWallet || storage.getItem(SYNC_OWNER_KEY) !== owner ||
+        storage.getItem(syncSettingsKey(uid)) !== settings || storage.getItem(syncBaseKey(uid)) !== base) {
+      throw new Error('The wallet changed in another tab. Reload before syncing.');
+    }
+  };
+}
+
+const pendingKey = (uid: string) => `cc-benefit-tracker:pending:${uid}`;
+
+/** Keep unsent edits paired with their original merge base across sign-out and account switches. */
+export function preservePendingWallet(storage: DeviceStorage, uid: string) {
+  const checkpoint = readDeviceCheckpoint(storage, uid);
+  if (!checkpoint) return;
+  const local = { cards: checkpoint.cards, settings: readSyncSettings(storage, uid) };
+  if (canonicalJson(local) === canonicalJson(checkpoint.base)) {
+    storage.removeItem(pendingKey(uid));
+    return;
+  }
+  const value = JSON.stringify({ local, base: checkpoint.base });
+  storage.setItem(pendingKey(uid), value);
+  if (storage.getItem(pendingKey(uid)) !== value) throw new Error('Could not preserve pending wallet changes.');
+}
+
+export function readPendingWallet(storage: DeviceStorage, uid: string) {
+  const raw = storage.getItem(pendingKey(uid));
+  if (raw === null) return null;
+  const pending = JSON.parse(raw);
+  for (const state of [pending?.local, pending?.base]) {
+    assertWalletShape(state?.cards);
+    if (typeof state.settings?.showGlobalExpiryDate !== 'boolean') throw new Error('Pending wallet settings are unreadable.');
+  }
+  return pending as { local: SyncState; base: SyncState };
+}
+
 /** Never acknowledge a remote baseline until its merged device copy is durable. */
 export function persistSyncCheckpoint({ storage, uid, local, remote, saveCards, publishLocal }: {
   storage: DeviceStorage;
@@ -60,10 +107,15 @@ export function persistSyncCheckpoint({ storage, uid, local, remote, saveCards, 
   publishLocal: (state: SyncState) => void;
 }): void {
   // A failed account switch must not attribute the new wallet to the old owner.
-  if (storage.getItem(SYNC_OWNER_KEY) !== uid) storage.removeItem(SYNC_OWNER_KEY);
+  const owner = storage.getItem(SYNC_OWNER_KEY);
+  if (owner !== uid) {
+    if (owner) preservePendingWallet(storage, owner);
+    storage.removeItem(SYNC_OWNER_KEY);
+  }
   storage.setItem(syncSettingsKey(uid), JSON.stringify(local.settings));
   saveCards(local.cards); // Synchronous persistence; a failure leaves the old baseline intact.
   publishLocal(local);
   storage.setItem(syncBaseKey(uid), JSON.stringify(remote));
   storage.setItem(SYNC_OWNER_KEY, uid);
+  storage.removeItem(pendingKey(uid));
 }

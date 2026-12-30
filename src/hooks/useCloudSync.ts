@@ -2,7 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { User } from 'firebase/auth';
 import { firebaseSyncTransport } from '../utils/cloudSyncTransport';
 import type { CloudSyncTransport } from '../utils/cloudSyncTransport';
-import { DEFAULT_SYNC_SETTINGS, SYNC_OWNER_KEY, syncSettingsKey, readDeviceCheckpoint, readSyncSettings, parseCloudState, persistSyncCheckpoint } from '../utils/syncPersistence';
+import {
+  DEFAULT_SYNC_SETTINGS, SYNC_OWNER_KEY, syncSettingsKey, readDeviceCheckpoint, readSyncSettings,
+  parseCloudState, persistSyncCheckpoint, watchCheckpoint, preservePendingWallet, readPendingWallet,
+} from '../utils/syncPersistence';
 import type { CreditCard, UserSettings } from '../types/index';
 import { canonicalJson } from '../utils/structuralData';
 import { mergeSyncState, SyncConflictError } from '../utils/syncMerge';
@@ -39,42 +42,58 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
   const snapshotVersion = useRef(0);
   const persistenceFailed = useRef(false);
   const settingsEdited = useRef(false);
+  const checkStorage = useRef<ReturnType<typeof watchCheckpoint> | null>(null);
+  const checkCurrent = useCallback(() => {
+    if (!checkStorage.current) throw new Error('Wallet storage is unavailable. Retry syncing.');
+    checkStorage.current(base.current ? latest.current.cards : undefined);
+  }, []);
   const acceptSnapshot = useCallback((uid: string, local: SyncState, remote: SyncState) => {
-    if (base.current && localStorage.getItem(SYNC_OWNER_KEY) !== uid) {
-      throw new Error('The signed-in account changed in another tab. Reload before syncing.');
+    checkCurrent();
+    try {
+      persistSyncCheckpoint({ storage: localStorage, uid, local, remote, saveCards: setLocalCards, publishLocal: state => {
+        deviceOwner.current = uid;
+        latest.current = state;
+        setSettings(state.settings);
+      } });
+    } finally {
+      // A partial storage failure can leave the settings or wallet written.
+      // Allow a retry against those values, never against a different tab's edits.
+      checkStorage.current = watchCheckpoint(localStorage, uid);
     }
-    persistSyncCheckpoint({ storage: localStorage, uid, local, remote, saveCards: setLocalCards, publishLocal: state => {
-      deviceOwner.current = uid;
-      latest.current = state;
-      setSettings(state.settings);
-    } });
     base.current = remote;
     snapshotVersion.current++;
     readyUser.current = uid;
     setWalletReady(true);
     persistenceFailed.current = false;
-  }, [setLocalCards]);
+  }, [setLocalCards, checkCurrent]);
   useLayoutEffect(() => { latest.current = { cards: localCards, settings }; }, [localCards, settings]);
 
-  useEffect(() => transport.observeAuth(current => {
+  const restoreSession = useCallback((current: User | null) => {
     activeUser.current = current?.uid ?? null;
     readyUser.current = null;
     saving.current = null;
     setServerConfirmed(false);
     base.current = null;
+    checkStorage.current = null;
+    let loadError = '';
     // Another tab can change both owner and cards between mount and auth.
     // Never pair its baseline with the previous owner's in-memory cards.
     try {
-      deviceOwner.current ??= localStorage.getItem(SYNC_OWNER_KEY);
+      deviceOwner.current = localStorage.getItem(SYNC_OWNER_KEY);
+      if (current) checkStorage.current = watchCheckpoint(localStorage, current.uid);
       const cached = current && !storageError && readDeviceCheckpoint(localStorage, current.uid);
       if (cached) {
         if (canonicalJson(latest.current.cards) !== canonicalJson(cached.cards)) setLocalCards(cached.cards);
         latest.current = { ...latest.current, cards: cached.cards };
         deviceOwner.current = current.uid;
         base.current = cached.base;
+      } else if (current) {
+        const pending = readPendingWallet(localStorage, current.uid);
+        if (pending) acceptSnapshot(current.uid, pending.local, pending.base);
       }
-    } catch {
-      // Wait for a verified server copy before exposing an unreadable cache.
+    } catch (error) {
+      checkStorage.current = null;
+      loadError = (error as Error).message;
     }
     setWalletReady(!!base.current);
     blocked.current = false;
@@ -83,12 +102,19 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     const restoredSettings = current && !storageError ? readSyncSettings(localStorage, current.uid) : DEFAULT_SETTINGS;
     latest.current = { ...latest.current, settings: restoredSettings };
     setSettings(restoredSettings);
-    setConflict(null); setSyncError(''); setUser(current);
-    setSyncStatus(current ? 'loading' : 'idle');
-  }), [transport, storageError, setLocalCards]);
+    setConflict(null); setSyncError(loadError); setUser(current);
+    setSyncStatus(loadError ? 'error' : current ? 'loading' : 'idle');
+  }, [storageError, setLocalCards, acceptSnapshot]);
+  useEffect(() => transport.observeAuth(restoreSession), [transport, restoreSession]);
+
+  const retrySync = () => {
+    if (!user || activeUser.current !== user.uid) return;
+    restoreSession(user);
+    setReconnect(value => value + 1);
+  };
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !checkStorage.current) return;
     const uid = user.uid;
     let disposed = false;
     const fail = (error: unknown) => { if (!disposed) { persistenceFailed.current = true; setSyncError((error as Error).message); setSyncStatus('error'); } };
@@ -97,6 +123,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       if (snapshot.fromCache) { setServerConfirmed(false); setSyncStatus('offline'); return; }
       setServerConfirmed(true);
       try {
+        checkCurrent();
         const remote = parseCloudState(snapshot.data, base.current);
         // Firestore may deliver our write through the listener before the
         // transaction promise resolves. Only rebase on an exact echo.
@@ -129,7 +156,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       } catch (error) { fail(error); }
     }, fail);
     return () => { disposed = true; unsubscribe(); };
-  }, [user, acceptSnapshot, reconnect, storageError, transport]);
+  }, [user, acceptSnapshot, checkCurrent, reconnect, storageError, transport]);
 
   useEffect(() => {
     if (!user || !serverConfirmed || readyUser.current !== user.uid || !base.current || blocked.current || persistenceFailed.current) return;
@@ -148,8 +175,10 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       let succeeded = false;
       let remoteSeen = original;
       try {
+        checkCurrent();
         const committed = await transport.transact(uid, remote => {
           if (saving.current !== pending || activeUser.current !== uid) throw new Error('Account changed before saving.');
+          checkCurrent();
           remoteSeen = remote;
           pending.expected = mergeSyncState(original, draft, remote);
           return pending.expected;
@@ -178,17 +207,20 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       }
     }, 600);
     return () => clearTimeout(timer);
-  }, [localCards, settings, user, retry, serverConfirmed, transport, acceptSnapshot]);
+  }, [localCards, settings, user, retry, serverConfirmed, transport, acceptSnapshot, checkCurrent]);
 
   const loginWithGoogle = async () => { try { setSyncStatus('loading'); await transport.login(); } catch (error) { setSyncError((error as Error).message); setSyncStatus('error'); } };
   const logout = async () => {
     try {
-      if (user && walletReady && deviceOwner.current === user.uid && canonicalJson(latest.current) !== canonicalJson(base.current)) {
-        backup(user.uid, { unsyncedBeforeLogout: latest.current });
+      // Verify the active wallet before clearing any local data.
+      if (user && walletReady) {
+        checkCurrent();
+        preservePendingWallet(localStorage, user.uid);
       }
       await transport.logout();
-      // An account still waiting for its first snapshot may not own the device copy.
       if (user && walletReady && localStorage.getItem(SYNC_OWNER_KEY) === user.uid) {
+        // A write may have landed while sign-out was in flight.
+        preservePendingWallet(localStorage, user.uid);
         localStorage.removeItem(SYNC_OWNER_KEY);
         setLocalCards([]);
         deviceOwner.current = null;
@@ -212,12 +244,14 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     const uid = activeUser.current;
     if (!uid) return;
     try {
+      checkCurrent();
       const next = { ...latest.current.settings, ...updates };
       localStorage.setItem(syncSettingsKey(uid), JSON.stringify(next));
+      checkStorage.current = watchCheckpoint(localStorage, uid);
       settingsEdited.current = true;
       latest.current = { ...latest.current, settings: next };
       setSettings(next);
     } catch (error) { setSyncError((error as Error).message); setSyncStatus('error'); }
-  }, []);
-  return { user, walletReady, settings, syncStatus, syncError, conflict, loginWithGoogle, logout, updateSettings, useCloudCopy, downloadDeviceCopy, retrySync: () => { setSyncError(''); setRetry(value => value + 1); setReconnect(value => value + 1); } };
+  }, [checkCurrent]);
+  return { user, walletReady, settings, syncStatus, syncError, conflict, loginWithGoogle, logout, updateSettings, useCloudCopy, downloadDeviceCopy, retrySync };
 };

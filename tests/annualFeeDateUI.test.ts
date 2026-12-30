@@ -704,3 +704,26 @@ test('a split cash redemption stays whole in history and undo after one grant ex
     assert.match(cash.querySelector('.benefit-tile-balance')!.textContent!, /\$10\.00/);
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
+
+test('a certificate date editor cannot overwrite a new expiration received during editing', async () => {
+  const { CertificateGroupCard } = await import('../src/components/CertificateGroupCard.tsx');
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  let saved = false;
+  const award = createWelcomeCertificates({ quantity: 1, pointLimit: 50000, expirationDate: '2090-01-01' })[0];
+  const render = (expirationDate: string) => act(async () => root.render(createElement(CertificateGroupCard, {
+    certificates: [{ ...award, expirationDate, cardId: 'account', cardName: 'Test', annualFeeDate: '' }],
+    onUpdateBenefit: () => { saved = true; }, onAddUsage: () => {}, onDeleteUsage: () => {},
+  })));
+  try {
+    await render('2090-01-01');
+    await click(container.querySelector('summary'));
+    await click(button(container, 'Edit date'));
+    await fillControl(container.querySelector('input'), '2090-02-02');
+    await render('2090-03-03');
+    await act(async () => { container.querySelector('form')!.dispatchEvent(new browser.Event('submit', { bubbles: true, cancelable: true })); });
+    assert.equal(saved, false);
+    assert.match(container.querySelector('[role="alert"]')!.textContent, /changed/);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

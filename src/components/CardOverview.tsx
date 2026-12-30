@@ -4,11 +4,25 @@ import type { ReactNode } from 'react';
 import { CreditCard as CardIcon, ExternalLink, Pencil, Plus, Trash2, ArrowUpRight, X } from 'lucide-react';
 import type { CardDetails, CreditCard } from '../types/index';
 import { getCardDetails, getCardReference, sameEarningRates, CARD_DETAILS_VERIFIED } from '../data/cardDetails';
+import { canonicalJson } from '../utils/structuralData';
 import { annualFeeDateInput } from '../utils/annualFeeDate';
 import { getManagedBenefits } from '../utils/cardStatus';
 import { accountSuffix, getDisplayCardName } from '../utils/stringUtils';
 import { trackedPerkCount, isBiltCash } from '../utils/cashBalances';
 import { OpeningDateField } from './OpeningDateField';
+
+// Compare with the values shown when editing began. Treat coupled fields (e.g.
+// a plan and its effective date) as a unit to avoid creating an invalid pair.
+function mergeEdit<T>(original: T, draft: T, current: T): T {
+  if (canonicalJson(original) === canonicalJson(draft)) return current;
+  if (canonicalJson(original) !== canonicalJson(current) && canonicalJson(current) !== canonicalJson(draft)) {
+    throw new Error('This field changed on another device. Copy your changes, then cancel and reopen the editor to review the latest values.');
+  }
+  return draft;
+}
+
+const plan = (d: CardDetails) => ({ biltBenefitPlan: d.biltBenefitPlan, biltEffectiveOn: d.biltEffectiveOn });
+const rates = (d: CardDetails) => ({ earningRatesSource: d.earningRatesSource, earningRates: d.earningRates });
 
 export function CardArtwork({ card }: { card: CreditCard }) {
   const reference = getCardReference(card);
@@ -19,6 +33,7 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState<'card' | 'rates' | null>(null);
   const [draft, setDraft] = useState<CardDetails>(getCardDetails(card));
+  const original = useRef({ details: draft, feeDate: '' });
   const [feeDate, setFeeDate] = useState('');
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -30,7 +45,7 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
   const name = getDisplayCardName(card.name, card.issuer);
   const suffix = accountSuffix(details.lastFour);
   const visibleBenefits = trackedPerkCount(getManagedBenefits(card).filter(benefit => !isBiltCash(benefit)));
-  const closeDetails = () => { setExpanded(false); setEditing(null); setSaved(false); };
+  const closeDetails = () => { setExpanded(false); setEditing(null); setSaved(false); setSaveError(''); };
   useEffect(() => {
     if (!expanded || !dialog.current) return;
     const modal = dialog.current;
@@ -50,7 +65,16 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
       window.scrollTo(scrollX, scrollY);
     };
   }, [expanded]);
-  const beginEdit = (section: 'card' | 'rates') => { setDraft(structuredClone(details)); setUsePublishedRates(false); setFeeDate(annualFeeDateInput(card)); setEditing(section); setExpanded(true); setSaved(false); };
+  const beginEdit = (section: 'card' | 'rates') => {
+    original.current = { details: structuredClone(details), feeDate: annualFeeDateInput(card) };
+    setDraft(original.current.details);
+    setUsePublishedRates(false);
+    setFeeDate(original.current.feeDate);
+    setEditing(section);
+    setExpanded(true);
+    setSaved(false);
+    setSaveError('');
+  };
   return <>
     <div className="wallet-card-intro"><CardArtwork card={card} /><div className="wallet-card-heading">
       <div className="wallet-eyebrow">{card.issuer} <span className={`wallet-status ${card.closedDate ? 'closed' : ''}`}>{card.closedDate ? 'Closed' : 'Active'}</span></div>
@@ -80,8 +104,18 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
       {editing === 'card' && <form className="wallet-editor wallet-card-editor" aria-label={`Edit ${name}`} onSubmit={event => {
         event.preventDefault();
         try {
-        onSave(card.id, { ...details, nickname: draft.nickname?.trim() ?? '', lastFour: draft.lastFour ?? '', openedOn: draft.openedOn ?? '', anniversaryOn: draft.anniversaryOn ?? '', biltBenefitPlan: draft.biltBenefitPlan, biltEffectiveOn: draft.biltEffectiveOn ?? '', notes: draft.notes }, feeDate);
-        setSaveError(''); setEditing(null); setSaved(true);
+          const before = original.current.details;
+          const nextFee = mergeEdit(original.current.feeDate, feeDate, annualFeeDateInput(card));
+          onSave(card.id, {
+            ...details,
+            nickname: mergeEdit(before.nickname, draft.nickname?.trim(), details.nickname),
+            lastFour: mergeEdit(before.lastFour, draft.lastFour, details.lastFour),
+            openedOn: mergeEdit(before.openedOn, draft.openedOn, details.openedOn),
+            anniversaryOn: mergeEdit(before.anniversaryOn, draft.anniversaryOn, details.anniversaryOn),
+            notes: mergeEdit(before.notes, draft.notes, details.notes),
+            ...mergeEdit(plan(before), plan(draft), plan(details)),
+          }, nextFee === annualFeeDateInput(card) ? undefined : nextFee);
+          setSaveError(''); setEditing(null); setSaved(true);
         } catch (failure) { setSaveError((failure as Error).message); }
       }}>
         <div className="wallet-section-heading"><h4>Card details</h4></div>
@@ -90,7 +124,7 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
         <OpeningDateField card={card} value={draft.openedOn ?? ''} anniversary={draft.anniversaryOn ?? ''} onChange={openedOn => setDraft({ ...draft, openedOn })} onAnniversaryChange={anniversaryOn => setDraft({ ...draft, anniversaryOn })} feeField={card.annualFeeAmount > 0 ? <label>Annual fee date<input type="date" value={feeDate} onChange={e => setFeeDate(e.target.value)} /></label> : undefined} /></div>
         {reference?.planVariants && <div className="wallet-plan-fields"><label>Benefit plan<select value={String(draft[reference.planVariants.selectionField] ?? '')} onChange={e => setDraft({...draft,[reference.planVariants!.selectionField]: e.target.value || undefined})}><option value="">Not selected — keep saved settings</option>{Object.entries(reference.planVariants.variants).map(([key,variant])=><option key={key} value={key}>{variant.label}</option>)}</select></label>{reference.planVariants.variants[String(draft[reference.planVariants.selectionField])]?.requiresEffectiveDate && <label>New benefits effective date<input type="date" required value={String(draft[reference.planVariants.effectiveDateField] ?? '')} onChange={e=>setDraft({...draft,[reference.planVariants!.effectiveDateField]:e.target.value})} /></label>}<p className="wallet-muted">{reference.planVariants.description}</p></div>}
         <label>Notes<textarea value={draft.notes} maxLength={3000} rows={2} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></label>
-        <div className="wallet-editor-actions"><button type="submit" className="btn btn-primary">Save card</button><button type="button" className="btn btn-outline" onClick={() => setEditing(null)}>Cancel</button></div>
+        <div className="wallet-editor-actions"><button type="submit" className="btn btn-primary">Save card</button><button type="button" className="btn btn-outline" onClick={() => { setEditing(null); setSaveError(''); }}>Cancel</button></div>
         {accountActions}
       </form>}
       {!!card.reviewIssues?.length && <Disclosure className="wallet-data-review" label="Saved details to review" count={card.reviewIssues.length}><ul>{card.reviewIssues.map((issue,index)=><li key={`${issue.code}:${issue.benefitId ?? index}`}>{issue.message}</li>)}</ul></Disclosure>}
@@ -100,8 +134,17 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
       {editing === 'rates' ? <form className="wallet-editor wallet-earning-editor" aria-label={`Customize rates for ${name}`} onChange={() => setUsePublishedRates(false)} onSubmit={event => {
         event.preventDefault();
         try {
-        onSave(card.id, { ...details, earningRatesSource: usePublishedRates ? 'published' : 'custom', rewardProgram: draft.rewardProgram.trim(), earningRates: draft.earningRates.map(r => ({ category: r.category.trim(), rate: r.rate.trim(), details: r.details.trim() })) });
-        setSaveError(''); setEditing(null); setSaved(true);
+          const before = original.current.details;
+          const nextRates = usePublishedRates || canonicalJson(draft.earningRates) !== canonicalJson(before.earningRates)
+            ? rates({ ...draft, earningRatesSource: usePublishedRates ? 'published' : 'custom',
+              earningRates: draft.earningRates.map(r => ({ category: r.category.trim(), rate: r.rate.trim(), details: r.details?.trim() ?? '' })) })
+            : rates(before);
+          onSave(card.id, {
+            ...details,
+            rewardProgram: mergeEdit(before.rewardProgram, draft.rewardProgram.trim(), details.rewardProgram),
+            ...mergeEdit(rates(before), nextRates, rates(details)),
+          });
+          setSaveError(''); setEditing(null); setSaved(true);
         } catch (failure) { setSaveError((failure as Error).message); }
       }}>
         <label>Rewards program<input value={draft.rewardProgram} maxLength={100} onChange={e => setDraft({ ...draft, rewardProgram: e.target.value })} /></label>
@@ -112,7 +155,7 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
           <Disclosure className="wallet-rule-requirements" label={<>Caps & requirements</>}><label><span className="sr-only">Requirements for rule {index + 1}</span><input value={r.details} maxLength={600} onChange={e => setDraft({ ...draft, earningRates: draft.earningRates.map((v, i) => i === index ? { ...v, details: e.target.value } : v) })} /></label></Disclosure>
         </div>)}
         <button type="button" className="wallet-text-button" onClick={() => { setUsePublishedRates(false); setDraft({ ...draft, earningRates: [...draft.earningRates, { category: '', rate: '', details: '' }] }); }}><Plus size={14} /> Add rule</button>
-        <div className="wallet-editor-actions"><button type="submit" className="btn btn-primary">Save rates</button><button type="button" className="btn btn-outline" onClick={() => setEditing(null)}>Cancel</button>{reference && <button type="button" className="wallet-text-button" onClick={() => { setUsePublishedRates(true); setDraft({ ...draft, rewardProgram: reference.rewardProgram, earningRates: structuredClone(reference.earningRates) }); }}>Use published rates</button>}</div>
+        <div className="wallet-editor-actions"><button type="submit" className="btn btn-primary">Save rates</button><button type="button" className="btn btn-outline" onClick={() => { setEditing(null); setSaveError(''); }}>Cancel</button>{reference && <button type="button" className="wallet-text-button" onClick={() => { setUsePublishedRates(true); setDraft({ ...draft, rewardProgram: reference.rewardProgram, earningRates: structuredClone(reference.earningRates) }); }}>Use published rates</button>}</div>
       </form> : <>
         {reference?.variantNote && <p className="wallet-variant-note">{reference.variantNote}</p>}
         {details.earningRates.length ? <table className="wallet-rates"><caption className="sr-only">{name} earning rates</caption><thead><tr><th scope="col">Earn</th><th scope="col">Category & requirements</th></tr></thead><tbody>{details.earningRates.map((r, i) => <tr key={i}><td><strong>{r.rate}</strong></td><td>{r.category}{r.details && <small>{r.details}</small>}</td></tr>)}</tbody></table> : <p className="wallet-muted">No earning rules recorded.</p>}

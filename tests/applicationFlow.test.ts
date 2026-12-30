@@ -80,3 +80,55 @@ test('Google sign-in failures are visible on the sign-in screen', async () => {
     assert(container.querySelector('[role="alert"]')?.textContent?.includes('Sign-in was blocked'));
   } finally { await unmount(); }
 });
+
+for (const conflict of [false, true]) {
+  test(conflict ? 'editor flags concurrent nickname changes' : 'nickname edit preserves newer remote notes and dates', async () => {
+    backing.clear(); failCards = false; browser.location.hash = '#profile';
+    const fake = cloud();
+    let observer!: (s: CloudSyncSnapshot) => void;
+    let remote = {
+      cards: [{ ...card('Account'), annualFeeAmount: 95, annualFeeDate: '2025-06-10', isAnnualFeeDateSet: true,
+        details: { nickname: '', rewardProgram: 'Test', notes: 'original', openedOn: '2024-03-10', earningRates: [] } }],
+      settings: { showGlobalExpiryDate: false },
+    };
+    fake.transport.observeWallet = (_, fn) => { observer = fn; return () => {}; };
+    fake.transport.transact = async (_, update) => {
+      remote = structuredClone(update(structuredClone(remote))) as typeof remote;
+      return structuredClone(remote);
+    };
+    const emit = () => observer({ data: structuredClone(remote), fromCache: false, hasPendingWrites: false });
+    const { container, unmount } = await mount(fake.transport);
+    const click = async (name: string) => {
+      const btn = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === name);
+      assert(btn);
+      await act(async () => btn.click());
+    };
+    try {
+      await act(async () => emit());
+      await click('View details');
+      await click('Edit card');
+      const form = container.querySelector('form.wallet-card-editor')!;
+      const input = form.querySelector('input')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')!.set!.call(input, 'Local nickname');
+        input.dispatchEvent(new browser.Event('input', { bubbles: true }));
+      });
+      remote.cards[0].details.openedOn = '2024-04-11';
+      remote.cards[0].details.notes = 'Saved remotely';
+      remote.cards[0].annualFeeDate = '2025-07-11';
+      if (conflict) remote.cards[0].details.nickname = 'Remote nickname';
+      await act(async () => emit());
+      assert.equal(JSON.parse(storage.getItem('cc-benefit-tracker:cards')!)[0].details.notes, 'Saved remotely');
+      await act(async () => { form.dispatchEvent(new browser.Event('submit', { bubbles: true, cancelable: true })); });
+      if (conflict) {
+        assert(container.querySelector('dialog [role="alert"]'));
+        assert.equal(input.value, 'Local nickname');
+      }
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 750)); });
+      assert.equal(remote.cards[0].details.nickname, conflict ? 'Remote nickname' : 'Local nickname');
+      assert.equal(remote.cards[0].details.notes, 'Saved remotely');
+      assert.equal(remote.cards[0].details.openedOn, '2024-04-11');
+      assert.equal(remote.cards[0].annualFeeDate, '2025-07-11');
+    } finally { await unmount(); }
+  });
+}

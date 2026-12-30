@@ -13,7 +13,7 @@ import { feeDateToISO, withAnnualFeeDate } from '../utils/annualFeeDate';
 import { normalizeCard } from '../utils/migrationUtils';
 import { createSelectedCardAccounts } from '../utils/cardCatalog';
 import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
-import { WALLET_STORAGE_KEY as STORAGE_KEY } from '../utils/syncPersistence';
+import { SYNC_OWNER_KEY, WALLET_STORAGE_KEY as STORAGE_KEY } from '../utils/syncPersistence';
 
 function updateAccount(cards: CreditCard[], id: string, update: (card: CreditCard) => CreditCard): CreditCard[] {
   if (cards.filter(card => card.id === id).length !== 1) throw new Error('This account cannot be identified uniquely. Review duplicate account records before editing.');
@@ -25,7 +25,12 @@ export const useCreditCards = () => {
   // reconciles this with Firestore (see useCloudSync).
   const [storedCards, setRawStoredCards, storageError] = useLocalStorage<CreditCard[]>(STORAGE_KEY, [], assertWalletShape);
   const currentCards = useRef(storedCards);
-  useLayoutEffect(() => { currentCards.current = storedCards; }, [storedCards]);
+  const owner = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    currentCards.current = storedCards;
+    try { owner.current = window.localStorage.getItem(SYNC_OWNER_KEY); }
+    catch { owner.current = null; } // Storage failure is reported by useLocalStorage.
+  }, [storedCards]);
   // Resolve sequential mutations against the latest pending value, before React
   // runs an updater. Validation errors can then be caught by the invoking form.
   const setStoredCards = useCallback((action: SetStateAction<CreditCard[]>) => {
@@ -33,7 +38,8 @@ export const useCreditCards = () => {
     const next = typeof action === 'function' ? action(before) : action;
     if (typeof action === 'function') {
       const device = window.localStorage.getItem(STORAGE_KEY);
-      if (device === null ? before.length > 0 : canonicalJson(JSON.parse(device)) !== canonicalJson(before)) {
+      if (window.localStorage.getItem(SYNC_OWNER_KEY) !== owner.current ||
+          (device === null ? before.length > 0 : canonicalJson(JSON.parse(device)) !== canonicalJson(before))) {
         throw new Error('The wallet changed in another tab. Reload before editing.');
       }
       const duplicateIds = before.map(card => card.id).filter((id, index, ids) => ids.indexOf(id) !== index);

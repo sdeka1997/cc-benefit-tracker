@@ -1,3 +1,4 @@
+import { useExpirationEditor } from '../hooks/useExpirationEditor';
 import React, { useState } from 'react';
 import { Trash2, ChevronDown, ChevronUp, History, Plus, X as CloseIcon, Check, Calendar, AlertCircle } from 'lucide-react';
 import { format } from 'date-fns';
@@ -39,8 +40,8 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
   const periodHistory = benefitHistory(benefit, annualFeeDate, 'period');
   const visibleHistory = historyScope === 'all' ? benefitHistory(benefit, annualFeeDate, 'all') : periodHistory;
   const [showAddForm, setShowAddForm] = useState(false);
-  const [isEditingExpiration, setIsEditingExpiration] = useState(false);
-  const [tempExpirationDate, setTempExpirationDate] = useState<string>(benefit.expirationDate ? benefit.expirationDate.split('T')[0] : '');
+  const editor = useExpirationEditor();
+  const isEditingExpiration = editor.id === benefit.id;
 
   // Calculate current period metrics using centralized utility
   const metrics = calculateBenefitMetrics(benefit, annualFeeDate);
@@ -79,13 +80,13 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
             <h4 style={{ margin: 0 }}>{getAwardTitle(benefit)}</h4>
             {hasEditableExpiry && (!needsInfo || needsExpiration) && (!needsExpiration || isEditingExpiration) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                {isEditingExpiration || !benefit.isExpirationSet ? (
+                {isEditingExpiration ? (
                   <>
                     <Calendar size={14} color="var(--text-muted)" />
                     <input
                       type="date"
-                      value={tempExpirationDate}
-                      onChange={e => setTempExpirationDate(e.target.value)}
+                      value={editor.date}
+                      onChange={e => editor.change(e.target.value)}
                       style={{
                         height: '20px',
                         padding: '0 4px',
@@ -97,10 +98,10 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
                     />
                     <button
                       onClick={() => {
-                        if (!tempExpirationDate || !onUpdateBenefit) return;
+                        if (!editor.date || !onUpdateBenefit) return;
                         try {
-                          onUpdateBenefit(benefit.id, { expirationDate: tempExpirationDate, isExpirationSet: true });
-                          setError(''); setIsEditingExpiration(false);
+                          editor.save(benefit, updates => onUpdateBenefit(benefit.id, updates));
+                          setError('');
                         } catch (failure) { setError((failure as Error).message); }
                       }}
                       style={{ background: 'none', border: 'none', color: 'var(--success)', cursor: 'pointer', padding: '2px', display: 'flex', alignItems: 'center' }}
@@ -108,27 +109,29 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
                     >
                       <Check size={14} />
                     </button>
-                    {benefit.isExpirationSet && (
+                    <MinimalButton title="Cancel expiration edit" onClick={editor.cancel}>
+                      <CloseIcon size={14} />
+                    </MinimalButton>
+                    {benefit.isExpirationSet && !benefit.requiresIssuance && (
                       <button
                         onClick={() => {
                           if (!onUpdateBenefit) return;
                           try {
-                            onUpdateBenefit(benefit.id, { expirationDate: '', isExpirationSet: false });
-                            setError(''); setTempExpirationDate(''); setIsEditingExpiration(false);
+                            editor.save(benefit, updates => onUpdateBenefit(benefit.id, updates), true);
+                            setError('');
                           } catch (failure) { setError((failure as Error).message); }
                         }}
                         style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px', display: 'flex', alignItems: 'center' }}
                         title="Clear Expiration Date"
                       >
-                        <CloseIcon size={14} />
+                        <Trash2 size={14} />
                       </button>
                     )}
                   </>
                 ) : (
                   <MinimalButton
                     onClick={() => {
-                      setIsEditingExpiration(true);
-                      setTempExpirationDate(benefit.expirationDate ? benefit.expirationDate.split('T')[0] : '');
+                      editor.begin(benefit);
                     }}
                     color="var(--primary)"
                     title={`Expires: ${expiryDate?.toLocaleDateString() ?? 'not set'}`}
@@ -160,7 +163,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
           <span style={{ fontSize: '0.65rem', color: '#92400e', fontWeight: '500' }}>
             {needsExpiration ? 'Add the expiration date shown on your issued award.' : 'Set the card opening date or account anniversary in My Wallet → Edit card. Fee dates do not control benefit resets.'}
           </span>
-          {needsExpiration && !isEditingExpiration && <button type="button" className="wallet-text-button" onClick={() => { setTempExpirationDate(''); setIsEditingExpiration(true); }}>Add expiration date</button>}
+          {needsExpiration && !isEditingExpiration && <button type="button" className="wallet-text-button" onClick={() => { editor.begin(benefit); }}>Add expiration date</button>}
         </div>
       )}
 

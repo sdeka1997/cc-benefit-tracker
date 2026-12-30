@@ -104,3 +104,15 @@ test('stale edits cannot overwrite the wallet another tab has loaded', async () 
     assert.deepEqual(JSON.parse(browser.localStorage.getItem(key)!), incoming);
   } finally { await unmount(); }
 });
+
+test('an identical wallet belonging to another account cannot receive edits from a stale tab', async () => {
+  browser.localStorage.clear();
+  browser.localStorage.setItem(key, '[]');
+  browser.localStorage.setItem('cc-benefit-tracker:owner', 'first');
+  const unmount = await mount();
+  try {
+    browser.localStorage.setItem('cc-benefit-tracker:owner', 'second');
+    assert.throws(() => api.addCards({ 'chase-ink-unlimited': 1 }), /another tab/);
+    assert.equal(browser.localStorage.getItem(key), '[]');
+  } finally { await unmount(); }
+});

@@ -358,3 +358,135 @@ test('signing out before the first snapshot leaves a different owner’s cache a
     assert.equal(storage.getItem(`cc-benefit-tracker:recovery:${uid}`), null);
   } finally { await unmount(); }
 });
+
+test('another tab reconnecting cannot erase a locally saved offline redemption', async () => {
+  const base = state();
+  base.cards[0].benefits = [{ id: 'monthly', name: 'Credit', frequency: 'monthly', periodType: 'calendar',
+    unit: '$', category: 'Other', totalAmount: 100, usedAmount: 0, usages: [] }];
+  seed(base);
+  const stale = fakeCloud(base), editing = fakeCloud(base);
+  const closeStale = await mount(stale.transport);
+  const closeEditing = await mount(editing.transport);
+  try {
+    await act(async () => editing.emit(true));
+    await act(async () => api.wallet.addUsage('account', 'monthly', 20, 'Offline redemption', '2025-12-01'));
+    assert.equal(JSON.parse(storage.getItem(cardsKey)!)[0].benefits[0].usages[0].amount, 20);
+    await act(async () => stale.emit(true));
+    await act(async () => stale.emit());
+  } finally { await closeEditing(); await closeStale(); }
+  const cloud = fakeCloud(base), close = await mount(cloud.transport);
+  try {
+    assert.equal(api.wallet.storedCards[0].benefits[0].usages[0]?.amount, 20);
+    await settle();
+    assert.equal(cloud.remote.cards[0].benefits[0].usages[0]?.amount, 20);
+  } finally { await close(); }
+});
+
+test('signing out before upload restores changes only to the same account and merges newer remote edits', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base);
+  let auth!: (user: User | null) => void;
+  cloud.transport.observeAuth = observe => { auth = observe; observe({ uid } as User); return () => {}; };
+  cloud.transport.logout = async () => auth(null);
+  let close = await mount(cloud.transport);
+  try {
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'Pending', rewardProgram: '', earningRates: [], notes: '' }));
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    await act(async () => api.sync.logout());
+    assert.equal(storage.getItem(SYNC_OWNER_KEY), null);
+    assert.deepEqual(JSON.parse(storage.getItem(cardsKey)!), []);
+  } finally { await close(); }
+
+  const other = fakeCloud({ ...state(), cards: [card('other')] });
+  other.transport.observeAuth = observe => { observe({ uid: 'other' } as User); return () => {}; };
+  close = await mount(other.transport);
+  try { assert.deepEqual(api.wallet.storedCards, [card('other')]); } finally { await close(); }
+
+  cloud.setRemote({ ...base, cards: [{ ...card(), annualFeeAmount: 95 }] });
+  close = await mount(cloud.transport);
+  try {
+    assert.equal(api.wallet.storedCards[0].details?.nickname, 'Pending');
+    assert.equal(api.wallet.storedCards[0].annualFeeAmount, 95);
+    await settle();
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, false);
+    assert.equal(cloud.remote.cards[0].details?.nickname, 'Pending');
+  } finally { await close(); }
+});
+
+test('a stale transaction cannot replace another tab’s edits while the save is in flight', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base), close = await mount(cloud.transport);
+  try {
+    cloud.hold();
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'First', rewardProgram: '', earningRates: [], notes: '' }));
+    await settle();
+    assert.equal(cloud.transactions, 1);
+    const newer = clone(api.wallet.storedCards);
+    newer[0].details!.nickname = 'Second';
+    storage.setItem(cardsKey, JSON.stringify(newer));
+    await act(async () => cloud.release());
+    assert.match(api.sync.syncError, /another tab/);
+    assert.deepEqual(JSON.parse(storage.getItem(cardsKey)!), newer);
+    await act(async () => api.sync.retrySync());
+    await settle();
+    assert.equal(cloud.remote.cards[0].details?.nickname, 'Second');
+  } finally { cloud.release(); await close(); }
+});
+
+test('an offline sign-out that cannot preserve pending changes keeps the active wallet', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base);
+  let signedOut = false;
+  cloud.transport.logout = async () => { signedOut = true; };
+  const close = await mount(cloud.transport);
+  try {
+    await act(async () => cloud.emit(true));
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'Offline', rewardProgram: '', earningRates: [], notes: '' }));
+    failingStorageKey = 'cc-benefit-tracker:pending:' + uid;
+    await act(async () => api.sync.logout());
+    assert.equal(signedOut, false);
+    assert.match(api.sync.syncError, /quota/);
+    assert.equal(storage.getItem(SYNC_OWNER_KEY), uid);
+    assert.equal(JSON.parse(storage.getItem(cardsKey)!)[0].details.nickname, 'Offline');
+  } finally { await close(); }
+});
+
+test('unrenderable cloud records cannot replace a working device wallet', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base), close = await mount(cloud.transport);
+  try {
+    for (const fields of [
+      { issuer: null }, { annualFeeAmount: null }, { details: { nickname: 123 } },
+      { details: { earningRates: {} } }, { details: { earningRates: [null] } },
+      { benefits: [{ id: 'bad', name: 'Bad', frequency: null }] },
+    ]) {
+      cloud.setRemote({ ...base, cards: [{ ...card(), ...fields } as CreditCard] });
+      await act(async () => cloud.emit());
+      assert.equal(api.sync.syncStatus, 'error');
+      assert.deepEqual(JSON.parse(storage.getItem(cardsKey)!), base.cards);
+      assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), base);
+    }
+  } finally { await close(); }
+});
+
+test('offline edits survive a direct account switch without leaking into the incoming wallet', async () => {
+  const original = state(); seed(original);
+  const cloud = fakeCloud(original);
+  let switchTo!: (user: User) => void;
+  cloud.transport.observeAuth = observe => { switchTo = observe; observe({ uid } as User); return () => {}; };
+  const close = await mount(cloud.transport);
+  try {
+    await act(async () => cloud.emit(true));
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'Private', rewardProgram: '', earningRates: [], notes: '' }));
+    const incoming = { ...state(false), cards: [card('other')] };
+    cloud.setRemote(incoming);
+    await act(async () => switchTo({ uid: 'other' } as User));
+    assert.deepEqual(api.wallet.storedCards, incoming.cards);
+    assert.equal(cloud.transactions, 0);
+    cloud.setRemote(original);
+    await act(async () => switchTo({ uid } as User));
+    assert.equal(api.wallet.storedCards[0].details?.nickname, 'Private');
+    await settle();
+    assert.equal(cloud.remote.cards[0].details?.nickname, 'Private');
+  } finally { await close(); }
+});
