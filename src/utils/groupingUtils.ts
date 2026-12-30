@@ -1,3 +1,5 @@
+import { anniversaryInYear } from './annualAward';
+import { isCardClosed, isBeforeOpening } from './accountDates';
 import { differenceInCalendarDays, startOfDay } from 'date-fns';
 import type { CreditCard, Benefit } from '../types/index';
 import { certificateGroupKey } from './certificateGrouping';
@@ -121,15 +123,15 @@ export const groupAnnualFeesByExpiry = (cards: CreditCard[], now = new Date()): 
   const today = startOfDay(now);
 
   const entries: AnnualFeeEntry[] = cards
-    .filter(card => !card.closedDate && card.annualFeeAmount > 0 && card.isAnnualFeeDateSet && card.annualFeeDate)
+    .filter(card => !isCardClosed(card, now) && !isBeforeOpening(card, now) && card.annualFeeAmount > 0 && card.isAnnualFeeDateSet && card.annualFeeDate)
     .flatMap(card => {
       const baseDate = parseAnnualFeeDate(card.annualFeeDate);
       if (!Number.isFinite(baseDate.getTime())) return [];
       // Find the next annual occurrence on or after today
-      const nextDate = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
-      while (nextDate < today) {
-        nextDate.setFullYear(nextDate.getFullYear() + 1);
-      }
+      const year = Math.max(today.getFullYear(), baseDate.getFullYear());
+      let nextDate = anniversaryInYear(baseDate, year);
+      if (nextDate < today) nextDate = anniversaryInYear(baseDate, year + 1);
+      if (isCardClosed(card, nextDate)) return [];
       const daysLeft = differenceInCalendarDays(nextDate, today);
       return {
         cardId: card.id,

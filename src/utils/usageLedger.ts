@@ -1,3 +1,4 @@
+import { belongsToAward } from './annualAward';
 import { endOfDay, startOfDay } from 'date-fns';
 import type { Benefit, BenefitUsage } from '../types/index';
 import { getPeriodEndDate, getPeriodStartDate, savedDate } from './dateUtils';
@@ -20,7 +21,7 @@ export function calculateLifetimeUsedAmount(benefit: Benefit, now = new Date()):
 
 export function calculateCurrentUsedAmount(benefit: Benefit, legacyFeeDate?: string, now = new Date()): number {
   const usages = validUsages(benefit, now);
-  if (benefit.requiresIssuance) return total(benefit, usages);
+  if (benefit.requiresIssuance) return total(benefit, usages.filter(usage => belongsToAward(benefit, usage)));
   const start = getPeriodStartDate(benefit, legacyFeeDate, now);
   const end = getPeriodEndDate(benefit, legacyFeeDate, now);
   if (!start || (benefit.frequency === 'interval' && end && endOfDay(end) < now)) return 0;

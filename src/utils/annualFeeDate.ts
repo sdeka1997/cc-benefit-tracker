@@ -9,10 +9,6 @@ export function parseAnnualFeeDate(value: string): Date {
   return new Date(value);
 }
 
-export function formatAnnualFeeDate(value: string, options?: Intl.DateTimeFormatOptions): string {
-  return parseAnnualFeeDate(value).toLocaleDateString(undefined, options);
-}
-
 /** An unconfirmed legacy/template date is not the account's saved fee date. */
 export function annualFeeDateInput(card: Pick<CreditCard, 'annualFeeDate' | 'isAnnualFeeDateSet'>): string {
   if (!card.isAnnualFeeDateSet || !card.annualFeeDate) return '';

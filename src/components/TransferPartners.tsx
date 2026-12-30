@@ -2,7 +2,7 @@ import { formatSavedDate as dateLabel } from '../utils/formatUtils';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowRightLeft, CalendarDays, Check, ChevronRight, ExternalLink, Info, Plane, Search, TrainFront, X, Building2 } from 'lucide-react';
 import { TRANSFER_PARTNERS, TRANSFER_PROGRAMS, TRANSFERS_VERIFIED_ON } from '../data/transferPartners';
-import { ratioLabel, receivedPoints, recognizedProgram, requiredPoints, transferRules, walletPreferences, transferRateOptions } from '../utils/transferUtils';
+import { sendConstraint, ratioLabel, receivedPoints, recognizedProgram, requiredPoints, transferRules, walletPreferences, transferRateOptions } from '../utils/transferUtils';
 import type { CreditCard } from '../types/index';
 import type { PartnerCategory, ProgramId, TransferPartner, TransferPreferences, TransferRoute } from '../types/transfers';
 import { TransferDetailsContent } from './TransferDetailsContent';
@@ -108,12 +108,13 @@ export function TransferPartners({ cards, signedIn, today }: Props) {
     const buttons = options.map(option => {
       const value = option.ratio;
       const rules = transferRules(programId, option.preferences, partner.id);
-      const output = value ? (mode === 'send' ? receivedPoints(amount, value) : rules ? requiredPoints(amount, value, rules) : null) : null;
+      const warning = mode === 'send' && value && sendConstraint(amount, programId, rules);
+      const output = value && !warning ? (mode === 'send' ? receivedPoints(amount, value) : rules ? requiredPoints(amount, value, rules) : null) : null;
       const assessment = assessTransferValue(partner.id, value);
-      return <button key={option.label || 'shared'} className={`transfer-rate ${split ? 'transfer-rate-tier' : ''} ${upcoming ? 'has-change' : ''} ${!value ? 'has-ended' : `value-${assessment.tone}`}`} onClick={() => { if (!onlyMine) setPreferences(option.preferences); setSelection({ partner, route }); }} aria-label={`${partner.name}, ${TRANSFER_PROGRAMS.find(p => p.id === programId)?.name}${option.label ? `, ${option.label}` : ''}: ${value ? ratioLabel(value) : 'transfers ended'}${calculatorEnabled && output !== null ? `, ${number(output)} ${mode === 'send' ? partner.currency : 'source points needed'}` : ''}${badge ? `, ${badge}` : ''}${value ? `, ${assessment.label}` : ''}. View details.`}>
+      return <button key={option.label || 'shared'} className={`transfer-rate ${split ? 'transfer-rate-tier' : ''} ${upcoming ? 'has-change' : ''} ${!value ? 'has-ended' : `value-${assessment.tone}`}`} onClick={() => { if (!onlyMine) setPreferences(option.preferences); setSelection({ partner, route }); }} aria-label={`${partner.name}, ${TRANSFER_PROGRAMS.find(p => p.id === programId)?.name}${option.label ? `, ${option.label}` : ''}: ${value ? ratioLabel(value) : 'transfers ended'}${calculatorEnabled && warning ? `, ${warning}` : calculatorEnabled && output !== null ? `, ${number(output)} ${mode === 'send' ? partner.currency : 'source points needed'}` : ''}${badge ? `, ${badge}` : ''}${value ? `, ${assessment.label}` : ''}. View details.`}>
         {option.label && <span className="transfer-rate-card-group" title={option.cards}>{option.label}</span>}
         <span className="transfer-ratio">{value ? ratioLabel(value) : 'Ended'} <ChevronRight size={12} aria-hidden="true" /></span>
-        {calculatorEnabled && value && <span className="transfer-output">{output === null ? 'Check increments' : number(output)}{mode === 'receive' && output !== null ? ' needed' : ''}</span>}
+        {calculatorEnabled && value && <span className="transfer-output">{warning || (output === null ? 'Check increments' : number(output))}{mode === 'receive' && output !== null ? ' needed' : ''}</span>}
         {!split && dateBadge}
       </button>;
     });

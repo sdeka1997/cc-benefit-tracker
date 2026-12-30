@@ -2,6 +2,44 @@ import type { CreditCard, UserData, UserSettings } from '../types/index';
 import type { SyncState } from './syncMerge';
 import { assertWalletShape, canonicalJson } from './structuralData';
 
+const JOURNAL_KEY = 'cc-benefit-tracker:checkpoint-in-progress';
+
+export function requireCompleteCheckpoint(storage: DeviceStorage) {
+  if (storage.getItem(JOURNAL_KEY) !== null) throw new Error('An interrupted wallet save needs recovery. Retry sync before editing.');
+}
+
+interface Journal {
+  uid: string;
+  remote: SyncState;
+  settings: UserSettings;
+  cards?: CreditCard[];
+}
+
+function finishCheckpoint(storage: DeviceStorage, { uid, settings, remote }: Journal) {
+  storage.setItem(syncSettingsKey(uid), JSON.stringify(settings));
+  storage.setItem(syncBaseKey(uid), JSON.stringify(remote));
+  storage.setItem(SYNC_OWNER_KEY, uid);
+  storage.removeItem(pendingKey(uid));
+  storage.removeItem(JOURNAL_KEY);
+}
+
+/** Finish a partial save before interpreting any differences as user edits. */
+export function recoverCheckpoint(storage: DeviceStorage) {
+  const raw = storage.getItem(JOURNAL_KEY);
+  if (raw === null) return;
+  const journal: Journal = JSON.parse(raw);
+  const owner = storage.getItem(SYNC_OWNER_KEY);
+  if (!journal.uid || (owner && owner !== journal.uid) || typeof journal.settings?.showGlobalExpiryDate !== 'boolean'
+      || typeof journal.remote?.settings?.showGlobalExpiryDate !== 'boolean') throw new Error('Cannot verify the interrupted wallet save.');
+  assertWalletShape(journal.remote.cards);
+  const intended = journal.cards ?? journal.remote.cards;
+  assertWalletShape(intended);
+  // Cards are the first write. If interrupted before it, the old pair is still intact.
+  const current = storage.getItem(WALLET_STORAGE_KEY);
+  if (current === JSON.stringify(intended)) finishCheckpoint(storage, journal);
+  else storage.removeItem(JOURNAL_KEY);
+}
+
 export const DEFAULT_SYNC_SETTINGS: UserSettings = { showGlobalExpiryDate: false };
 export const SYNC_OWNER_KEY = 'cc-benefit-tracker:owner';
 export const WALLET_STORAGE_KEY = 'cc-benefit-tracker:cards';
@@ -59,6 +97,7 @@ export function watchCheckpoint(storage: DeviceStorage, uid: string) {
   const settings = storage.getItem(syncSettingsKey(uid));
   const base = storage.getItem(syncBaseKey(uid));
   return (editedCards?: CreditCard[]) => {
+    requireCompleteCheckpoint(storage);
     const current = storage.getItem(WALLET_STORAGE_KEY);
     const sameWallet = editedCards
       ? current !== null && canonicalJson(JSON.parse(current)) === canonicalJson(editedCards)
@@ -106,16 +145,22 @@ export function persistSyncCheckpoint({ storage, uid, local, remote, saveCards, 
   saveCards: (cards: CreditCard[]) => void;
   publishLocal: (state: SyncState) => void;
 }): void {
+  requireCompleteCheckpoint(storage);
   // A failed account switch must not attribute the new wallet to the old owner.
   const owner = storage.getItem(SYNC_OWNER_KEY);
   if (owner !== uid) {
     if (owner) preservePendingWallet(storage, owner);
     storage.removeItem(SYNC_OWNER_KEY);
   }
-  storage.setItem(syncSettingsKey(uid), JSON.stringify(local.settings));
-  saveCards(local.cards); // Synchronous persistence; a failure leaves the old baseline intact.
+  const journal: Journal = { uid, remote, settings: local.settings };
+  if (JSON.stringify(local.cards) !== JSON.stringify(remote.cards)) journal.cards = local.cards;
+  storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
+  try {
+    saveCards(local.cards);
+  } catch (error) {
+    storage.removeItem(JOURNAL_KEY);
+    throw error;
+  }
   publishLocal(local);
-  storage.setItem(syncBaseKey(uid), JSON.stringify(remote));
-  storage.setItem(SYNC_OWNER_KEY, uid);
-  storage.removeItem(pendingKey(uid));
+  finishCheckpoint(storage, journal);
 }

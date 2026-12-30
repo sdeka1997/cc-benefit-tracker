@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { annualFeeDateInput, feeDateToISO, withAnnualFeeDate, parseAnnualFeeDate, formatAnnualFeeDate } from '../src/utils/annualFeeDate.ts';
+import { annualFeeDateInput, feeDateToISO, withAnnualFeeDate, parseAnnualFeeDate } from '../src/utils/annualFeeDate.ts';
 import type { CreditCard } from '../src/types/index.ts';
 
 const card = (id: string, date: string, set = true): CreditCard => ({ id, name: id, issuer: 'Issuer', benefits: [], annualFeeAmount: 495, annualFeeDate: date, isAnnualFeeDateSet: set });
@@ -60,7 +60,7 @@ test('calendar-date saves keep the same day in every timezone and all display he
       process.env.TZ = tz;
       assert.equal(annualFeeDateInput(saved[0]), '2026-11-15', tz);
       assert.equal(parseAnnualFeeDate(saved[0].annualFeeDate).getDate(), 15, tz);
-      assert.equal(formatAnnualFeeDate(saved[0].annualFeeDate, { day: 'numeric' }), '15', tz);
+      assert.equal(parseAnnualFeeDate(saved[0].annualFeeDate).toLocaleDateString(undefined, { day: 'numeric' }), '15', tz);
     }
   } finally {
     if (previous === undefined) delete process.env.TZ;

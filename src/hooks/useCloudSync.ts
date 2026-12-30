@@ -1,10 +1,11 @@
+import { backup, findRecovery, dismissRecovery, downloadWallet, type RecoveryOffer } from '../utils/walletRecovery';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { firebaseSyncTransport } from '../utils/cloudSyncTransport';
 import type { CloudSyncTransport } from '../utils/cloudSyncTransport';
 import {
   DEFAULT_SYNC_SETTINGS, SYNC_OWNER_KEY, syncSettingsKey, readDeviceCheckpoint, readSyncSettings,
-  parseCloudState, persistSyncCheckpoint, watchCheckpoint, preservePendingWallet, readPendingWallet,
+  recoverCheckpoint, parseCloudState, persistSyncCheckpoint, watchCheckpoint, preservePendingWallet, readPendingWallet,
 } from '../utils/syncPersistence';
 import type { CreditCard, UserSettings } from '../types/index';
 import { canonicalJson } from '../utils/structuralData';
@@ -14,20 +15,13 @@ import type { SyncState } from '../utils/syncMerge';
 const DEFAULT_SETTINGS = DEFAULT_SYNC_SETTINGS;
 interface Conflict { paths: string[]; local: SyncState; remote: SyncState; }
 interface PendingSave { draft: SyncState; expected?: SyncState; }
-function backup(uid: string, state: unknown): void {
-  const key = `cc-benefit-tracker:recovery:${uid}`;
-  let previous: unknown[] = [];
-  try { previous = JSON.parse(localStorage.getItem(key) || '[]'); } catch { /* Preserve the new copy even if a previous recovery entry was malformed. */ }
-  const value = JSON.stringify([...(Array.isArray(previous) ? previous : []).slice(-4), { savedAt: new Date().toISOString(), state }]);
-  localStorage.setItem(key, value);
-  if (localStorage.getItem(key) !== value) throw new Error('Could not save the recovery copy. Download this device’s copy before closing.');
-}
 export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: CreditCard[]) => void, storageError = '', transport: CloudSyncTransport = firebaseSyncTransport) => {
   const [user, setUser] = useState<User | null>(null);
   const [walletReady, setWalletReady] = useState(false);
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [syncStatus, setSyncStatus] = useState<'loading' | 'synced' | 'error' | 'offline' | 'idle'>('idle');
   const [syncError, setSyncError] = useState('');
+  const [recovery, setRecovery] = useState<RecoveryOffer | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [retry, setRetry] = useState(0);
   const [reconnect, setReconnect] = useState(0);
@@ -79,6 +73,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     // Another tab can change both owner and cards between mount and auth.
     // Never pair its baseline with the previous owner's in-memory cards.
     try {
+      if (current) recoverCheckpoint(localStorage);
       deviceOwner.current = localStorage.getItem(SYNC_OWNER_KEY);
       if (current) checkStorage.current = watchCheckpoint(localStorage, current.uid);
       const cached = current && !storageError && readDeviceCheckpoint(localStorage, current.uid);
@@ -102,7 +97,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     const restoredSettings = current && !storageError ? readSyncSettings(localStorage, current.uid) : DEFAULT_SETTINGS;
     latest.current = { ...latest.current, settings: restoredSettings };
     setSettings(restoredSettings);
-    setConflict(null); setSyncError(loadError); setUser(current);
+    setRecovery(null); setConflict(null); setSyncError(loadError); setUser(current);
     setSyncStatus(loadError ? 'error' : current ? 'loading' : 'idle');
   }, [storageError, setLocalCards, acceptSnapshot]);
   useEffect(() => transport.observeAuth(restoreSession), [transport, restoreSession]);
@@ -131,6 +126,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         const previous = pending?.expected && canonicalJson(pending.expected) === canonicalJson(remote)
           ? pending.draft : base.current;
         let merged: SyncState;
+        let unmatched: RecoveryOffer | null = null;
         if (blocked.current) {
           setConflict(current => current ? { ...current, remote } : current);
           return;
@@ -138,7 +134,10 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         try {
           if (previous) merged = mergeSyncState(previous, latest.current, remote);
           else {
-            if (latest.current.cards.length && canonicalJson(latest.current) !== canonicalJson(remote)) backup(deviceOwner.current || 'unscoped-device', { unscopedDeviceCopy: latest.current });
+            if (latest.current.cards.length && canonicalJson(latest.current.cards) !== canonicalJson(remote.cards)) {
+              const savedAt = backup(deviceOwner.current, { unscopedDeviceCopy: latest.current });
+              if (!deviceOwner.current) unmatched = { uid, savedAt, cards: [] };
+            }
             merged = settingsEdited.current ? { ...remote, settings: latest.current.settings } : remote;
           }
         } catch (error) {
@@ -151,6 +150,8 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
           return;
         }
         acceptSnapshot(uid, merged, remote);
+        const offer = findRecovery(uid, remote.cards);
+        setRecovery(current => offer ?? unmatched ?? (current?.uid === uid && !current.cards.length ? current : null));
         setSyncError('');
         setSyncStatus(canonicalJson(merged) === canonicalJson(remote) ? 'synced' : 'loading');
       } catch (error) { fail(error); }
@@ -236,9 +237,14 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       setSyncStatus(serverConfirmed ? 'synced' : 'offline');
     } catch (error) { persistenceFailed.current = true; setSyncError((error as Error).message); setSyncStatus('error'); }
   };
-  const downloadDeviceCopy = () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(latest.current, null, 2)], { type: 'application/json' }));
-    const link = document.createElement('a'); link.href = url; link.download = 'benefit-tracker-device-copy.json'; link.click(); URL.revokeObjectURL(url);
+  const downloadDeviceCopy = () => downloadWallet(latest.current, 'benefit-tracker-device-copy.json');
+  const reviewRecovery = (download: boolean) => {
+    if (!recovery || recovery.uid !== activeUser.current || !walletReady) return;
+    try {
+      checkCurrent();
+      if (download && recovery.cards.length) downloadWallet({ cards: recovery.cards }, 'benefit-tracker-before-upgrade.json');
+      else { dismissRecovery(recovery); setRecovery(null); }
+    } catch (error) { setSyncError((error as Error).message); }
   };
   const updateSettings = useCallback((updates: Partial<UserSettings>) => {
     const uid = activeUser.current;
@@ -253,5 +259,5 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       setSettings(next);
     } catch (error) { setSyncError((error as Error).message); setSyncStatus('error'); }
   }, [checkCurrent]);
-  return { user, walletReady, settings, syncStatus, syncError, conflict, loginWithGoogle, logout, updateSettings, useCloudCopy, downloadDeviceCopy, retrySync };
+  return { user, walletReady, recovery, reviewRecovery, settings, syncStatus, syncError, conflict, loginWithGoogle, logout, updateSettings, useCloudCopy, downloadDeviceCopy, retrySync };
 };

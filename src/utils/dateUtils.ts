@@ -1,4 +1,4 @@
-import { addMonths, addQuarters, addYears, differenceInDays, endOfDay, isValid, parseISO, startOfDay, startOfMonth, startOfQuarter, startOfYear, subDays } from 'date-fns';
+import { addMonths, differenceInCalendarMonths, addQuarters, addYears, differenceInDays, endOfDay, isValid, parseISO, startOfDay, startOfMonth, startOfQuarter, startOfYear, subDays } from 'date-fns';
 import type { Benefit } from '../types/index';
 import { annualAwardPeriod } from './annualAward';
 import { STATUS_COLORS } from '../constants';
@@ -10,22 +10,24 @@ export function savedDate(value?: string): Date | null {
 }
 const intervalMonths = (benefit: Benefit) => Number.isInteger(benefit.resetIntervalMonths) && benefit.resetIntervalMonths! > 0 ? benefit.resetIntervalMonths! : null;
 
+function creditPeriod(benefit: Benefit, now: Date) {
+  const anchor = savedDate(benefit.accountAnniversary);
+  // Old recurring records may have an explicit period-end anchor. Preserve it,
+  // but never fall back to a fee date or today's date.
+  const legacyEnd = benefit.isExpirationSet ? savedDate(benefit.expirationDate) : null;
+  if (!anchor && !legacyEnd) return null;
+  const months = intervalMonths(benefit) ?? 12;
+  const origin = startOfDay(anchor ?? legacyEnd!);
+  let offset = Math.floor(differenceInCalendarMonths(now, origin) / months) * months;
+  if (addMonths(origin, offset) > now) offset -= months;
+  return { start: addMonths(origin, offset), end: subDays(addMonths(origin, offset + months), 1) };
+}
+
 /** Unknown receipt dates remain unknown; expiration is never used to invent issuance. */
 export const getPeriodStartDate = (benefit: Benefit, _legacyFeeDate?: string, now = new Date()): Date | null => {
   if (benefit.requiresIssuance) return savedDate(benefit.issueDate) ?? savedDate(benefit.annualAwardPeriodStart);
   if (benefit.startsAfterFirstAnniversary) return annualAwardPeriod(benefit.scheduleOpenedOn, now, benefit.accountAnniversary)?.start ?? null;
-  if (benefit.frequency === 'anniversary') {
-    const anchor = savedDate(benefit.accountAnniversary);
-    // Old recurring records may have an explicit period-end anchor. Preserve it,
-    // but never fall back to a fee date or today's date.
-    const legacyEnd = benefit.isExpirationSet ? savedDate(benefit.expirationDate) : null;
-    if (!anchor && !legacyEnd) return null;
-    const months = intervalMonths(benefit) ?? 12;
-    let start = startOfDay(anchor ?? addMonths(legacyEnd!, -months));
-    while (start > now) start = addMonths(start, -months);
-    while (addMonths(start, months) <= now) start = addMonths(start, months);
-    return start;
-  }
+  if (benefit.frequency === 'anniversary') return creditPeriod(benefit, now)?.start ?? null;
   if (benefit.frequency === 'interval') {
     const dates = benefit.usages.filter(usage => Number.isFinite(usage.amount) && usage.amount > 0).map(usage => savedDate(usage.date)).filter((date): date is Date => !!date && date <= endOfDay(now));
     return dates.length ? new Date(Math.max(...dates.map(date => date.getTime()))) : null;
@@ -50,7 +52,7 @@ export const getPeriodEndDate = (benefit: Benefit, legacyFeeDate?: string, now =
     case 'quarterly': end = subDays(addQuarters(start, 1), 1); break;
     case 'semi_annually': end = subDays(addMonths(start, 6), 1); break;
     case 'annually': end = subDays(addYears(start, 1), 1); break;
-    case 'anniversary': end = subDays(addMonths(start, intervalMonths(benefit) ?? 12), 1); break;
+    case 'anniversary': end = creditPeriod(benefit, now)?.end ?? null; break;
     case 'interval': if (intervalMonths(benefit)) end = subDays(addMonths(start, intervalMonths(benefit)!), 1); break;
   }
   const offerEnd = savedDate(benefit.offerEndsOn);

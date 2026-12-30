@@ -1,4 +1,5 @@
-import { REWARD_PROFILES, TRANSFER_MINIMUMS } from '../data/rewardPrograms';
+import { isCardClosed, isBeforeOpening } from './accountDates';
+import { REWARD_PROFILES, TRANSFER_MINIMUMS, TRANSFER_TIERS, PROGRAM_MINIMUM_ONLY } from '../data/rewardPrograms';
 import type { CreditCard } from '../types/index.ts';
 import type { ProgramId, TransferPreferences, TransferRatio, TransferRoute } from '../types/transfers.ts';
 
@@ -13,18 +14,30 @@ export function effectiveRatio(route: TransferRoute, date: string, preferences: 
   return latest ? latest.after : route.ratio;
 }
 
+export function transferTiers(route: TransferRoute, preferences: TransferPreferences) {
+  const program = route.program;
+  if (!route.alternateRatio || (program !== 'chase' && program !== 'citi')) return [];
+  return TRANSFER_TIERS[program].map(group => ({
+    ...group, preference: { [program]: group.tier }, selected: preferences[program] === group.tier,
+  }));
+}
+
+export function sendConstraint(amount: number, program: ProgramId, rules: ReturnType<typeof transferRules>) {
+  const minimum = rules?.minimum ?? PROGRAM_MINIMUM_ONLY[program];
+  if (minimum && amount < minimum) return `Min. ${minimum.toLocaleString('en-US')}`;
+  if (rules && amount % rules.increment !== 0) return `Multiples of ${rules.increment.toLocaleString('en-US')}`;
+  return null;
+}
+
 export function transferRateOptions(route: TransferRoute, date: string, preferences: TransferPreferences, onlyMine = false) {
   const selected = { ratio: effectiveRatio(route, date, preferences), preferences, label: '', cards: '' };
   const program = route.program;
   if (!route.alternateRatio || (program !== 'chase' && program !== 'citi')) return [selected];
-  const groups: { label: string; cards: string; preferences: TransferPreferences }[] = route.program === 'citi' ? [
-    { label: 'Elite / Premier +', cards: 'Citi Strata Elite, Strata Premier, Prestige and AT&T Access More', preferences: { ...preferences, citi: 'premium' } },
-    { label: 'Other cards', cards: 'Citi Strata, Double Cash, Custom Cash, ThankYou Preferred and other eligible ThankYou cards', preferences: { ...preferences, citi: 'standard' } },
-  ] : [
-    { label: 'Preferred / Ink', cards: 'Chase Sapphire Preferred, Ink Business Preferred and legacy Ink Plus', preferences: { ...preferences, chase: 'preferred' } },
-    { label: 'Reserve', cards: 'Chase Sapphire Reserve and Sapphire Reserve for Business', preferences: { ...preferences, chase: 'reserve' } },
-  ];
-  const options = groups.map(group => ({ ...group, ratio: effectiveRatio(route, date, group.preferences) }));
+  const options = transferTiers(route, preferences).map(group => {
+    const prefs = { ...preferences, ...group.preference };
+    return { label: group.label, cards: [group.title, group.more].filter(Boolean).join('. '),
+      preferences: prefs, ratio: effectiveRatio(route, date, prefs) };
+  });
   const [first, second] = options;
   const equal = first.ratio === null || second.ratio === null
     ? first.ratio === second.ratio
@@ -58,7 +71,7 @@ export function requiredPoints(target: number, value: TransferRatio, rules: { mi
 
 type ProgramAccount = Partial<Pick<CreditCard, 'id' | 'name' | 'templateId' | 'closedDate' | 'details'>>;
 function rewardProfile(card: ProgramAccount) {
-  if (card.closedDate) return null;
+  if (isCardClosed(card) || isBeforeOpening(card)) return null;
   if (card.details?.transferProgram) return {program: card.details.transferProgram, tier: card.details.transferTier};
   return REWARD_PROFILES[card.templateId || card.id || ''] ?? null;
 }

@@ -490,3 +490,100 @@ test('offline edits survive a direct account switch without leaking into the inc
     assert.equal(cloud.remote.cards[0].details?.nickname, 'Private');
   } finally { await close(); }
 });
+
+function auditWallet(spent=false) {
+  const initial = state();
+  initial.cards[0].id = 'a73330e1-51be-49c6-865b-e47f9df6e654';
+  initial.cards[0].benefits = [{id:'monthly',name:'Example credit',frequency:'monthly',periodType:'calendar',
+    unit:'$',category:'Other',totalAmount:75,usedAmount:spent ? 20 : 0,
+    usages:spent ? [{id:'one',description:'Lunch',date:'2026-01-01',amount:20}] : []}];
+  return initial;
+}
+
+test('audit - interrupted checkpoint must not resurrect a redemption after another device undoes it', async () => {
+  const original = auditWallet();
+  seed(original);
+  const cloud = fakeCloud(original);
+  let close = await mount(cloud.transport);
+  try {
+    failingStorageKey = syncBaseKey(uid);
+    await act(async()=>{ cloud.setRemote(auditWallet(true)); cloud.emit(); });
+    assert.equal(api.sync.syncStatus,'error');
+    assert.equal(JSON.parse(storage.getItem(cardsKey)!)[0].benefits[0].usages.length,1);
+  } finally { await close(); }
+  cloud.setRemote(original);
+  close = await mount(cloud.transport);
+  try {
+    await settle();
+    assert.equal(api.sync.syncStatus,'synced');
+    assert.equal(cloud.transactions,0);
+    assert.equal(cloud.remote.cards[0].benefits[0].usages.length,0);
+  } finally { await close(); }
+});
+
+test('audit - first upgrade should surface an unassigned local redemption for recovery', async () => {
+  seed(auditWallet(true));
+  storage.removeItem(SYNC_OWNER_KEY);
+  storage.removeItem(syncBaseKey(uid));
+  const cloud = fakeCloud(auditWallet());
+  const close = await mount(cloud.transport);
+  try {
+    assert.equal(cloud.transactions,0);
+    assert.equal(api.sync.recovery?.cards[0].benefits[0].usages[0].amount,20);
+    assert.equal(api.wallet.storedCards[0].benefits[0].usages.length,0);
+    await act(async () => api.sync.reviewRecovery(false));
+    await act(async () => api.sync.retrySync());
+    assert.equal(api.sync.recovery,null);
+  } finally { await close(); }
+});
+
+test('an interrupted merge preserves real local edits while accepting a later cloud undo', async () => {
+  const original = auditWallet();
+  seed(original);
+  const cloud = fakeCloud(original);
+  let close = await mount(cloud.transport);
+  try {
+    await act(async () => api.wallet.updateCardDetails(original.cards[0].id, { nickname: 'Pending', rewardProgram: '', earningRates: [], notes: '' }));
+    failingStorageKey = syncBaseKey(uid);
+    await act(async () => { cloud.setRemote(auditWallet(true)); cloud.emit(); });
+    assert.equal(api.sync.syncStatus, 'error');
+    assert.throws(() => api.wallet.addCards({'bilt-palladium': 1}), /interrupted/);
+  } finally { await close(); }
+  cloud.setRemote(original);
+  close = await mount(cloud.transport);
+  try {
+    await settle();
+    assert.equal(cloud.remote.cards[0].details?.nickname, 'Pending');
+    assert.deepEqual(cloud.remote.cards[0].benefits[0].usages, []);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await close(); }
+});
+
+test('recovery exports only matching account IDs and never a different wallet on the same browser', async () => {
+  const local = auditWallet(true);
+  local.cards.push(card('unrelated'));
+  seed(local);
+  storage.removeItem(SYNC_OWNER_KEY);
+  storage.removeItem(syncBaseKey(uid));
+  const cloud = fakeCloud(auditWallet());
+  const close = await mount(cloud.transport);
+  try {
+    assert.deepEqual(api.sync.recovery?.cards.map(c => c.id), [local.cards[0].id]);
+    await act(async () => { cloud.setRemote(state()); cloud.emit(); });
+    assert.equal(api.sync.recovery, null);
+  } finally { await close(); }
+});
+
+test('unassigned legacy records without a unique match give a notice without exposing any cards', async () => {
+  seed(state());
+  storage.removeItem(SYNC_OWNER_KEY);
+  storage.removeItem(syncBaseKey(uid));
+  const cloud = fakeCloud(auditWallet());
+  const close = await mount(cloud.transport);
+  try {
+    assert.deepEqual(api.sync.recovery?.cards, []);
+    assert.equal(cloud.transactions, 0);
+    assert.deepEqual(api.wallet.storedCards, cloud.remote.cards);
+    assert.ok(storage.getItem('cc-benefit-tracker:recovery:unscoped-device'));
+  } finally { await close(); }
+});

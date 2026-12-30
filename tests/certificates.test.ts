@@ -124,3 +124,78 @@ test('one reload of the saved confirmation keeps the next renewal independent ev
     assert.deepEqual(getTrackedBenefits(loaded, new Date(2027, 3, 12)).filter(matches).map(b => b.id), [pending.id]);
   }
 });
+
+test('audit - an older redemption on an unconfirmed legacy schedule must not consume the new award', async t => {
+  const { applyBenefitUpdates } = await import('../src/utils/benefitUpdates.ts');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 30, 12) });
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'atmos-summit')!, 1)[0];
+  delete card.dataSchemaVersion;
+  card.details = { openedOn: '2025-08-20', rewardProgram: '', earningRates: [], notes: '' };
+  const prior = card.benefits.find(b => b.startsAfterFirstAnniversary)!;
+  card.benefits = [{
+    id: prior.id, name: prior.name, totalAmount: 1, usedAmount: 1, unit: 'passes', category: 'Air Travel',
+    frequency: 'anniversary', periodType: 'rolling', resetIntervalMonths: 12,
+    usages: [{id:'prior', amount:1, date:'2026-01-07', description:'Earlier award'}],
+  }];
+  const next = normalizeCard(applyBenefitUpdates(card, [{benefitId:prior.id, updates:{expirationDate:'2027-08-21', isExpirationSet:true}}]));
+  assert.ok(next.benefits.some(b=>b.usages.some(u=>u.id==='prior')));
+  const current = next.benefits.find(b=>b.annualAwardPeriodStart==='2026-08-20')!;
+  assert.equal(calculateBenefitMetrics(current).remaining,1);
+});
+
+test('audit - correcting the account anniversary must not offer the same renewal twice', async t => {
+  const { applyBenefitUpdates } = await import('../src/utils/benefitUpdates.ts');
+  const { getTrackedBenefits } = await import('../src/utils/cardStatus.ts');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 30, 12) });
+  const card = boundless();
+  card.details = { openedOn: '2025-08-20', rewardProgram: '', earningRates: [], notes: '' };
+  const annual = card.benefits.find(b=>b.startsAfterFirstAnniversary)!;
+  const saved = applyBenefitUpdates(card, [{benefitId:annual.id, updates:{expirationDate:'2027-08-21', isExpirationSet:true}}]);
+  const revised = normalizeCard({...saved, details:{...card.details, anniversaryOn:'2025-08-21'}});
+  assert.equal(getTrackedBenefits(revised).filter(b=>b.annualCardBenefit).length,1);
+});
+
+test('audit - leap-day renewal returns to February 29 in a leap year', () => {
+  const p = annualAwardPeriod('2024-02-29', new Date(2028, 2, 2))!;
+  assert.deepEqual([p.start.getMonth()+1,p.start.getDate()],[2,29]);
+});
+
+test('audit - an unopened account does not contribute to available today', async () => {
+  const { calculateDashboardStats } = await import('../src/utils/statsUtils.ts');
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'citi-strata-elite')!, 1)[0];
+  card.details = { openedOn: '2027-02-01', rewardProgram: '', earningRates: [], notes: '' };
+  assert.equal(calculateDashboardStats([normalizeCard(card)],new Date(2026,11,30)).availableToday,0);
+});
+
+test('a previously saved renewal ignores an earlier use and allows exactly one new redemption', async t => {
+  const {applyBenefitUpdates} = await import('../src/utils/benefitUpdates.ts');
+  t.mock.timers.enable({apis:['Date'],now:new Date(2026,11,30,12)});
+  const card = boundless();
+  card.details = { openedOn:'2025-08-20', rewardProgram:'', earningRates:[], notes:'' };
+  const award = card.benefits.find(b => b.annualCardBenefit)!;
+  const earlier = {id:'earlier', date:'2026-01-07', amount:1, description:'Prior award'};
+  Object.assign(award, {isExpirationSet:true, expirationDate:'2027-08-21', annualAwardPeriodStart:'2026-08-20',
+    awardSource:'annual', usages:[earlier], usedAmount:1});
+  const loaded = normalizeCard(JSON.parse(JSON.stringify(card)));
+  const current = loaded.benefits.find(b=>b.id===award.id)!;
+  assert.equal(calculateBenefitMetrics(current).remaining,1);
+  const used = {...earlier,id:'this-year',date:'2026-08-21'};
+  const save = (target: typeof card, usages: typeof current.usages) => applyBenefitUpdates(target,[{benefitId:current.id,updates:{usages}}]);
+  const redeemed = save(loaded,[earlier,used]);
+  const saved = redeemed.benefits.find(b=>b.id===current.id)!;
+  assert.equal(calculateBenefitMetrics(saved).remaining,0);
+  assert.deepEqual(saved.usages,[earlier,used]);
+  assert.throws(()=>save(redeemed,[earlier,used,{...used,id:'duplicate'}]),/exceeds/);
+});
+
+test('a New Year anniversary correction keeps the original issuance and the next renewal separate', async () => {
+  const {hasAnnualAward} = await import('../src/utils/annualAward.ts');
+  const card = boundless();
+  const schedule = card.benefits.find(b => b.annualCardBenefit)!;
+  card.benefits.push({...schedule, id:'issued', requiresIssuance:true, awardSource:'annual',
+    annualAwardPeriodStart:'2026-12-31', isExpirationSet:true, expirationDate:'2028-01-02'});
+  const cycle = annualAwardPeriod('2025-12-31',new Date(2027,0,1),'2026-01-01')!;
+  assert.equal(cycle.firstAward.getFullYear(),2027);
+  assert.equal(hasAnnualAward(card,schedule,cycle.start),true);
+  assert.equal(hasAnnualAward(card,schedule,cycle.end),false);
+});

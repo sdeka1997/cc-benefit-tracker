@@ -1,3 +1,5 @@
+import { belongsToAward } from './annualAward';
+import { isBeforeOpening } from './accountDates';
 import { canonicalJson } from './structuralData';
 import { RESET_FREQUENCIES } from '../types/index';
 import { addMonths, endOfDay, startOfDay } from 'date-fns';
@@ -18,10 +20,10 @@ export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount:
   const units = benefit.unit && benefit.unit !== '$';
   if (units && !Number.isInteger(amount)) throw new Error('Use a whole number of certificates or passes.');
   if (!units && Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-7) throw new Error('Enter currency amounts to the nearest cent.');
-  const opening = savedDate(card.details?.openedOn);
+  if (isBeforeOpening(card, day)) throw new Error('The redemption date is before this account or award was available.');
   const issued = savedDate(benefit.issueDate);
   const cycle = savedDate(benefit.annualAwardPeriodStart);
-  for (const minimum of [opening, issued, cycle]) if (minimum && startOfDay(day) < startOfDay(minimum)) throw new Error('The redemption date is before this account or award was available.');
+  for (const minimum of [issued, cycle]) if (minimum && startOfDay(day) < startOfDay(minimum)) throw new Error('The redemption date is before this account or award was available.');
   const actualExpiry = benefit.requiresIssuance ? savedDate(benefit.expirationDate) : null;
   if (benefit.requiresIssuance && (!benefit.isExpirationSet || !actualExpiry)) throw new Error('Add the actual certificate expiration before recording use.');
   if (actualExpiry && startOfDay(day) > endOfDay(actualExpiry)) throw new Error('The redemption date is after this award expired.');
@@ -46,7 +48,8 @@ export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount:
     // The overlap check above already rejects every use within an application
     // reimbursement's interval. Older eligible intervals do not consume it.
     if (benefit.frequency === 'interval' && !benefit.requiresIssuance) return false;
-    return existing && usage.amount > 0 && (benefit.requiresIssuance || (!!start && existing >= startOfDay(start) && (!end || existing <= endOfDay(end))));
+    if (benefit.requiresIssuance) return belongsToAward(benefit, usage);
+    return existing && usage.amount > 0 && start && existing >= startOfDay(start) && (!end || existing <= endOfDay(end));
   });
   if (benefit.redemptionMode === 'single_use' && usages.length) throw new Error('This coupon has already been used in that period.');
   const total = usages.reduce((sum, usage) => sum + usage.amount, 0);

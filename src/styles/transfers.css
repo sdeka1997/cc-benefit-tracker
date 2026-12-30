@@ -130,7 +130,6 @@
 .transfer-detail-section { margin-top: 22px; border-top: 1px solid #edf0f5; padding-top: 18px; }
 .transfer-detail-section h3 { margin: 0 0 9px; color: #334155; font-size: 13px; font-weight: 650; }
 .transfer-detail-section p { color: #64748b; font-size: 12px; line-height: 1.65; margin: 8px 0; }
-.transfer-detail-section .transfer-inline-warning { color: #8b5d16; background: #fff7e5; padding: 8px 10px; border-radius: 5px; }
 .transfer-source-list { list-style: none; padding: 0; margin: 10px 0; }
 .transfer-source-list li { border-bottom: 1px solid #edf0f5; }
 .transfer-source-list a { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #3966a4; padding: 9px 0; text-decoration: none; font-size: 11px; }
@@ -165,7 +164,6 @@
 .transfer-disclosure { border-bottom: 1px solid #e7ecf3; padding: 0; }
 .transfer-disclosure { font-size: 11px; margin: 8px 0; }
 .transfer-disclosure p { margin: 0 0 10px; font-size: 11px; line-height: 1.65; color: #7b899d; }
-.transfer-disclosure .transfer-inline-warning { color: #8b5d16; }
 .transfer-value-sources { list-style: none; padding: 0; margin: 0 0 12px; }
 .transfer-value-sources li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; color: #7b899d; font-size: 10px; }
 .transfer-value-sources a { display: inline-flex; align-items: center; gap: 5px; color: #3966a4; text-decoration: none; }

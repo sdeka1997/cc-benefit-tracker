@@ -13,7 +13,7 @@ import { feeDateToISO, withAnnualFeeDate } from '../utils/annualFeeDate';
 import { normalizeCard } from '../utils/migrationUtils';
 import { createSelectedCardAccounts } from '../utils/cardCatalog';
 import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
-import { SYNC_OWNER_KEY, WALLET_STORAGE_KEY as STORAGE_KEY } from '../utils/syncPersistence';
+import { requireCompleteCheckpoint, SYNC_OWNER_KEY, WALLET_STORAGE_KEY as STORAGE_KEY } from '../utils/syncPersistence';
 
 function updateAccount(cards: CreditCard[], id: string, update: (card: CreditCard) => CreditCard): CreditCard[] {
   if (cards.filter(card => card.id === id).length !== 1) throw new Error('This account cannot be identified uniquely. Review duplicate account records before editing.');
@@ -37,6 +37,7 @@ export const useCreditCards = () => {
     const before = currentCards.current;
     const next = typeof action === 'function' ? action(before) : action;
     if (typeof action === 'function') {
+      requireCompleteCheckpoint(window.localStorage);
       const device = window.localStorage.getItem(STORAGE_KEY);
       if (window.localStorage.getItem(SYNC_OWNER_KEY) !== owner.current ||
           (device === null ? before.length > 0 : canonicalJson(JSON.parse(device)) !== canonicalJson(before))) {
@@ -60,8 +61,13 @@ export const useCreditCards = () => {
   };
 
   const closeCard = (cardId: string, closedDate: string) => {
-    if (!savedDate(closedDate)) throw new Error('Enter a valid closing date.');
-    setStoredCards(previous => updateAccount(previous, cardId, card => ({ ...card, closedDate })));
+    const day = savedDate(closedDate);
+    if (!day || day > new Date()) throw new Error('Enter a closing date on or before today.');
+    setStoredCards(previous => updateAccount(previous, cardId, card => {
+      const opening = savedDate(card.details?.openedOn);
+      if (opening && day < opening) throw new Error('The closing date cannot precede the opening date.');
+      return { ...card, closedDate };
+    }));
   };
 
   const reopenCard = (cardId: string) => {
@@ -105,14 +111,18 @@ export const useCreditCards = () => {
       const added = createSelectedCardAccounts(PREPOPULATED_CARDS, quantities);
       setStoredCards(previous => [...previous, ...added]);
     },
-    updateCardDetails: (id: string, details: NonNullable<CreditCard["details"]>, feeDate?: string) => {
+    updateCardDetails: (id: string, details: NonNullable<CreditCard["details"]>, feeDate?: string, feeAmount?: number) => {
+      if (feeAmount !== undefined && (!Number.isSafeInteger(Math.round(feeAmount * 100)) || feeAmount < 0 || Math.abs(feeAmount * 100 - Math.round(feeAmount * 100)) > 1e-7)) throw new Error('Enter a nonnegative annual fee to the nearest cent.');
       for (const value of [details.openedOn, details.anniversaryOn, details.biltEffectiveOn, feeDate]) if (value && !feeDateToISO(value)) throw new Error('Enter valid calendar dates.');
       if (details.lastFour && !validLastFour(details.lastFour)) throw new Error('Enter exactly four digits or leave the account number blank.');
       setStoredCards(previous => updateAccount(previous, id, card => {
+        const opening = savedDate(details.openedOn);
+        const closing = savedDate(card.closedDate);
+        if (opening && closing && opening > closing && details.openedOn !== card.details?.openedOn) throw new Error('The opening date cannot follow the closing date.');
         const dated = feeDate === undefined ? card : feeDate === ''
           ? { ...card, annualFeeDate: '', isAnnualFeeDateSet: false }
           : withAnnualFeeDate([card], id, feeDate)[0];
-        return { ...dated, details: { ...card.details, ...details } };
+        return { ...dated, annualFeeAmount: feeAmount ?? dated.annualFeeAmount, details: { ...card.details, ...details } };
       }));
     },
     deleteCard,

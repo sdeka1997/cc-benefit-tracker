@@ -1,9 +1,10 @@
+import { PROGRAM_MINIMUM_ONLY } from '../data/rewardPrograms';
 import { formatSavedDate as dateLabel } from '../utils/formatUtils';
 import { Disclosure } from './Disclosure';
 import { ArrowRight, Check, ExternalLink } from 'lucide-react';
 import { TRANSFER_PROGRAMS, TRANSFERS_VERIFIED_ON } from '../data/transferPartners';
-import { VALUE_SOURCES } from '../data/transferValues';
-import { effectiveRatio, ratioLabel, receivedPoints, requiredPoints, transferRules } from '../utils/transferUtils';
+import { VALUE_SOURCES, VALUE_REVIEWED_ON } from '../data/transferValues';
+import { transferTiers, sendConstraint, effectiveRatio, ratioLabel, receivedPoints, requiredPoints, transferRules } from '../utils/transferUtils';
 import { assessTransferValue, estimateTransferValue, valueRangeLabel } from '../utils/transferValueUtils';
 import type { TransferPartner, TransferPreferences, TransferRoute } from '../types/transfers';
 
@@ -26,13 +27,9 @@ export function TransferDetailsContent({ partner, route, preferences, date, amou
   const value = assessTransferValue(partner.id, selectedRatio);
   const estimate = estimateTransferValue(partner.id, selectedRatio);
   const sources = route.sources ?? program.sources;
-  const tiers = route.alternateRatio ? route.program === 'citi' ? [
-    { title: 'Strata Elite · Strata Premier', more: 'Also Prestige and AT&T Access More', preference: { citi: 'premium' } as Partial<TransferPreferences>, selected: preferences.citi === 'premium' },
-    { title: 'Strata · Double Cash · Custom Cash', more: 'Also ThankYou Preferred and other eligible ThankYou cards', preference: { citi: 'standard' } as Partial<TransferPreferences>, selected: preferences.citi === 'standard' },
-  ] : [
-    { title: 'Sapphire Preferred · Ink Business Preferred', more: 'Also legacy Ink Plus', preference: { chase: 'preferred' } as Partial<TransferPreferences>, selected: preferences.chase === 'preferred' },
-    { title: 'Sapphire Reserve · Reserve for Business', more: '1:1 Hyatt transfers retained', preference: { chase: 'reserve' } as Partial<TransferPreferences>, selected: preferences.chase === 'reserve' },
-  ] : [];
+  const tiers = transferTiers(route, preferences);
+  const minimum = PROGRAM_MINIMUM_ONLY[route.program];
+  const warning = mode === 'send' && selectedRatio && sendConstraint(amount, route.program, rules);
   const example = selectedRatio ? mode === 'send'
     ? `${number(amount)} ${program.currency} → ${number(receivedPoints(amount, selectedRatio))} ${partner.currency}`
     : rules ? `Send ${number(requiredPoints(amount, selectedRatio, rules))} ${program.currency} for at least ${number(amount)} ${partner.currency}`
@@ -43,7 +40,7 @@ export function TransferDetailsContent({ partner, route, preferences, date, amou
     <h2 id="transfer-detail-title">{partner.name}</h2>
     <div className="transfer-detail-summary">
       <strong>{selectedRatio ? ratioLabel(selectedRatio) : 'Transfers ended'}</strong>
-      <div><p>{example}</p><small>Rate on {dateLabel(date)}</small></div>
+      <div><p>{warning || example}</p><small>Rate on {dateLabel(date)}</small></div>
     </div>
 
     {tiers.length > 0 ? <div className="transfer-tier-section">
@@ -69,7 +66,7 @@ export function TransferDetailsContent({ partner, route, preferences, date, amou
       {value.tone === 'high' && value.guidance.strongValueCase && <p>{value.guidance.strongValueCase}</p>}
       <p>This rating judges redemption value at this transfer ratio, without promotional bonuses. Search convenience alone does not earn a strong rating. Compare the actual cash price minus mandatory award charges against the bank points needed and your card’s other booking options.</p>
       <ul className="transfer-source-list">{value.guidance.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title}<ExternalLink size={12} aria-hidden="true" /></a></li>)}</ul>
-      <p>Value review: Dec 24, 2026. Published rules and reporting were reviewed; live award-seat availability was not measured.</p>
+      <p>Values reviewed {dateLabel(VALUE_REVIEWED_ON)}. Live award availability may vary.</p>
     </Disclosure>}
 
     {estimate.evidence && estimate.low !== null && estimate.high !== null && selectedRatio && <Disclosure className="transfer-disclosure" label={<>Published value estimates · {valueRangeLabel(estimate.low, estimate.high)} / bank point</>}>
@@ -83,8 +80,7 @@ export function TransferDetailsContent({ partner, route, preferences, date, amou
 
     <Disclosure className="transfer-disclosure" label={<>Transfer rules & notes</>}>
       {!tiers.length && <p>{program.access}</p>}
-      {rules ? <p>Minimum {number(rules.minimum)} {program.currency}; increments of {number(rules.increment)}.</p> : <p>{route.program === 'capital-one' ? 'At least 1,000 miles required. Partner-specific increments need confirmation.' : 'Confirm partner-specific minimums and increments with the issuer.'}</p>}
-      {mode === 'send' && rules && selectedRatio && (amount < rules.minimum || amount % rules.increment !== 0) && <p className="transfer-inline-warning">The example amount does not meet this minimum or increment.</p>}
+      {rules ? <p>Minimum {number(rules.minimum)} {program.currency}; increments of {number(rules.increment)}.</p> : <p>{minimum ? `At least ${number(minimum)} ${program.currency} required. Partner-specific increments need confirmation.` : 'Confirm partner-specific minimums and increments with the issuer.'}</p>}
       {route.notes && <p>{route.notes}</p>}
       {tiers.length > 0 && <p>{program.access}</p>}
       {partner.family === 'Avios' && <p>Moving Avios between linked airline accounts is a separate step with its own rules.</p>}

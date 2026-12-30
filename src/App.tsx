@@ -34,7 +34,7 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
     updateBenefit
   } = useCreditCards();
 
-  const { user, walletReady, settings, syncStatus, syncError, conflict, useCloudCopy, downloadDeviceCopy, retrySync, loginWithGoogle, logout, updateSettings } = useCloudSync(storedCards, setStoredCards, storageError, transport);
+  const { user, walletReady, recovery, reviewRecovery, settings, syncStatus, syncError, conflict, useCloudCopy, downloadDeviceCopy, retrySync, loginWithGoogle, logout, updateSettings } = useCloudSync(storedCards, setStoredCards, storageError, transport);
 
   // Catalog normalization is a read model, not an automatic write to saved accounts.
 
@@ -168,7 +168,6 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
         isByExpiry={activeTab === TABS.EXPIRING}
         showGlobalExpiryDate={settings.showGlobalExpiryDate}
         onToggleExpiry={toggleExpiryDisplay}
-        hideCardLabel={false}
         annualFees={activeTab === TABS.EXPIRING && groupKey !== EXPIRY_GROUPS.FULLY_USED ? annualFeeGroups[groupKey] : undefined}
         onAddUsage={addUsage}
         onDeleteUsage={deleteUsage}
@@ -218,6 +217,15 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
         />
       )}
 
+      {walletReady && recovery && <div className="sync-review" role="status">
+        <p>{recovery.cards.length
+          ? 'Some cards on this device differed from your cloud wallet before the upgrade. Download the earlier records for matching accounts to review missing edits.'
+          : 'An earlier wallet was saved on this device. No card IDs match this account. Sign in with the original account to check for recoverable records.'}</p>
+        <div className="wallet-editor-actions">
+          {recovery.cards.length > 0 && <button className="btn btn-outline" onClick={() => reviewRecovery(true)}>Download earlier records</button>}
+          <button className="wallet-text-button" onClick={() => reviewRecovery(false)}>Done reviewing</button>
+        </div>
+      </div>}
       {storageError && <div className="sync-review" role="alert">{storageError}</div>}
       {syncError && <div className="sync-review" role="alert"><p>{conflict ? 'Changes conflict with another device. Cloud data has not been overwritten; this device’s pending copy is preserved.' : syncError}</p><div className="wallet-editor-actions">{walletReady && <button className="btn btn-outline" onClick={downloadDeviceCopy}>Download this device’s copy</button>}{conflict ? <button className="btn btn-outline" onClick={useCloudCopy}>Use cloud copy</button> : <button className="btn btn-outline" onClick={retrySync}>Retry sync</button>}</div></div>}
       <Fragment key={user?.uid}>{renderContent()}</Fragment>

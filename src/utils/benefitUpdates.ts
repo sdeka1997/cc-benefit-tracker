@@ -1,7 +1,7 @@
 import { format } from 'date-fns';
 import type { Benefit, CreditCard } from '../types/index';
 import { normalizeCard } from './migrationUtils';
-import { annualAwardPeriod } from './annualAward';
+import { annualAwardPeriod, hasAnnualAward } from './annualAward';
 import { savedDate } from './dateUtils';
 import { validateUsageChanges } from './usageValidation';
 
@@ -32,6 +32,7 @@ export function applyBenefitUpdates(raw: CreditCard, changes: BenefitUpdate[]): 
         const period = annualAwardPeriod(card.details?.openedOn, new Date(), card.details?.anniversaryOn);
         if (!period?.eligible) throw new Error('Confirm the opening date and first anniversary before adding the annual award.');
         if (expiry < period.start) throw new Error('This expiration is before the anniversary year being confirmed. Add an older issued certificate separately.');
+        if (hasAnnualAward(card, benefit, period.start)) throw new Error('This renewal is already recorded.');
         next.awardSource = 'annual';
         next.annualAwardPeriodStart = format(period.start, 'yyyy-MM-dd');
       }

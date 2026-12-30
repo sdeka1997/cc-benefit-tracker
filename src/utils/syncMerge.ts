@@ -16,10 +16,12 @@ const DERIVED = new Set(['reviewIssues', 'catalogUpdate', 'catalogRetired', 'acc
 export function mergeSyncState(base: SyncState, local: SyncState, remote: SyncState): SyncState {
   const conflicts: string[] = [];
   // Validate even when one side is unchanged; fast paths must not bypass IDs.
-  for (const state of [base, local, remote]) for (const card of state.cards) {
+  for (const state of [base, local, remote]) {
     if (new Set(state.cards.map(item => item.id)).size !== state.cards.length) conflicts.push('wallet.cards:duplicate-id');
-    if (new Set((card.benefits ?? []).map(item => item.id)).size !== (card.benefits ?? []).length) conflicts.push(`wallet.cards[${card.id}].benefits:duplicate-id`);
-    for (const benefit of card.benefits ?? []) if (new Set((benefit.usages ?? []).map(item => item.id)).size !== (benefit.usages ?? []).length) conflicts.push(`wallet.cards[${card.id}].benefits[${benefit.id}].usages:duplicate-id`);
+    for (const card of state.cards) {
+      if (new Set((card.benefits ?? []).map(item => item.id)).size !== (card.benefits ?? []).length) conflicts.push(`wallet.cards[${card.id}].benefits:duplicate-id`);
+      for (const benefit of card.benefits ?? []) if (new Set((benefit.usages ?? []).map(item => item.id)).size !== (benefit.usages ?? []).length) conflicts.push(`wallet.cards[${card.id}].benefits[${benefit.id}].usages:duplicate-id`);
+    }
   }
   if (conflicts.length) throw new SyncConflictError([...new Set(conflicts)]);
   const merge = (before: unknown, mine: unknown, theirs: unknown, path: string): unknown => {

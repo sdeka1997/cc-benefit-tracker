@@ -31,6 +31,8 @@ export function CashBalanceCard({ grants, scope = 'all', account, onAddCash, onU
   const summary = cashSummary(grants);
   const first = grants[0];
   const historyGrants = first?.cashHistory ?? grants;
+  // The tile is filtered for today. Backdated purchases can use grants that have since expired.
+  const redeemable = historyGrants.filter(grant => !grant.isHidden && grant.isExpirationSet && cashRemaining(grant) > 0);
   const history = new Map<string, { amount: number; date: string; description: string }>();
   for (const grant of historyGrants) for (const usage of grant.usages) {
     const key = usage.redemptionId || usage.id;
@@ -44,7 +46,7 @@ export function CashBalanceCard({ grants, scope = 'all', account, onAddCash, onU
     <div className="cash-balance-tools"><Disclosure className="cash-monthly-balances" label={scope === 'expiry' ? 'Expiring balances' : 'Monthly balances'} count={grants.length}><div className="cash-table-scroll"><table><thead><tr><th>Earned</th><th>Remaining</th><th>Expires</th></tr></thead><tbody>{[...grants].sort((a, b) => (a.expirationDate ?? '').localeCompare(b.expirationDate ?? '')).map(grant => <tr key={grant.id}><td>{grant.earnedMonth ? formatSavedDate(`${grant.earnedMonth}-01`, 'MMM yyyy', 'Recorded balance') : grant.issueDate ? formatSavedDate(grant.issueDate, 'MMM d, yyyy', 'Recorded balance') : 'Recorded balance'}</td><td>{money(cashRemaining(grant))}{!cashAvailableOn(grant) && <small>Expired / unavailable</small>}</td><td>{editor.id === grant.id ? <form className="cash-expiry-form" onSubmit={event => { event.preventDefault(); try { editor.save(grant, updates => onUpdateBenefit(grant.cardId, grant.id, updates)); setError(''); } catch(failure) {setError((failure as Error).message);} }}><input type="date" required aria-label="Cash expiration" value={editor.date} onChange={e => editor.change(e.target.value)} /><button type="submit" className="wallet-text-button">Save</button><button type="button" className="wallet-text-button" onClick={editor.cancel}>Cancel</button></form> : <button type="button" className="cash-expiry-button" aria-label={`Edit cash expiration for ${grant.earnedMonth || grant.issueDate || grant.id}`} onClick={() => { editor.begin(grant); }}>{grant.expirationDate ? formatSavedDate(grant.expirationDate) : 'Date needed'}</button>}</td></tr>)}</tbody></table></div></Disclosure>
     <div className="cash-balance-actions">
       {scope === 'expiry' && <a className="wallet-text-button" href={`#${TABS.CARDS}`}>Manage Bilt Cash</a>}
-      {scope === 'all' && summary.remaining > 0 && <button type="button" className="wallet-text-button cash-redeem-button" aria-expanded={redeeming} onClick={() => { setRedeeming(!redeeming); setError(''); }}>Redeem cash</button>}
+      {scope === 'all' && redeemable.length > 0 && <button type="button" className="wallet-text-button cash-redeem-button" aria-expanded={redeeming} onClick={() => { setRedeeming(!redeeming); setError(''); }}>Redeem cash</button>}
       {scope === 'all' && onAddCash && <AddWelcomeCertificates types={['bilt_cash']} onAdd={onAddCash} />}
     </div>
     </div>
@@ -59,9 +61,9 @@ export function CashBalanceCard({ grants, scope = 'all', account, onAddCash, onU
     {redeeming && <form className="cash-redemption-form" onSubmit={event => {
       event.preventDefault(); setError('');
       try {
-        const allocations = allocateCashRedemption(grants, Number(amount), date, description);
+        const allocations = allocateCashRedemption(redeemable, Number(amount), date, description);
         const changes = allocations.map(allocation => {
-          const grant = grants.find(item => item.id === allocation.benefitId)!;
+          const grant = redeemable.find(item => item.id === allocation.benefitId)!;
           return { benefitId: grant.id, updates: { usages: [...grant.usages, allocation.usage] } };
         });
         if (!changes.length) throw new Error('Enter a positive amount to the nearest cent.');

@@ -16,7 +16,7 @@ March has a different clock than one you opened in September.
   card.
 - **Partial usage**, so a $300 travel credit drawn down $85 at a time shows what's actually left.
 - **Prepopulated card library** so adding a card doesn't mean entering fifteen benefits by hand.
-- **Annual fee tracking** against the account anniversary, alongside the benefits it pays for.
+- **Annual fee reminders** use the saved fee date, independently of the account anniversary.
 - **Lifetime savings** — what you've actually pulled out of the cards you carry.
 - **Transfer partner explorer** — compare six US rewards programs, calculate transfer amounts,
   choose card-specific rates, and inspect source links and scheduled changes. Available without
@@ -28,9 +28,13 @@ React + TypeScript + Vite · Firebase Auth (Google) · Firestore · deployed to 
 Actions
 
 Signing in with Google persists your cards to Firestore and keeps them live across devices via
-snapshot listeners; a new sign-in adopts whatever you'd already entered in the session. Benefit
-templates are normalized on every load, so when a card's benefits are renamed or removed
-upstream, existing user data is migrated rather than orphaned.
+snapshot listeners. If sync is interrupted, use **Retry sync** to finish the device save
+before making more edits. An older wallet without an owner stays separate. When a card's
+unique account ID matches the cloud wallet, **Download earlier records** lets you compare
+the old copy and re-enter any missing edits. Unmatched cards remain on the device.
+
+Open **My Wallet → View details → Edit card** to review a personal annual fee or adopt
+the catalog amount. The tracker preserves existing fees when the catalog changes.
 
 ## Running it
 

@@ -133,7 +133,7 @@ function BenefitDashboard({ mode }: { mode: 'expiry' | 'category' | 'card' }) {
   const group = mode === 'expiry' ? groupBenefitsByExpiry : mode === 'category' ? groupBenefitsByCategory : groupBenefitsByCard;
   return createElement('div', null, createElement(CashEntryCards, {cards: state.cards, onAddCertificates: state.addCertificates, onUpdateBenefit: state.updateBenefit}), Object.entries(group(state.cards)).map(([groupKey, benefits]) => createElement(BenefitGroup, {
     key: groupKey, groupKey, benefits, isCollapsed: false, onToggle: () => {},
-    isByExpiry: mode === 'expiry', showGlobalExpiryDate: true, onToggleExpiry: () => {}, hideCardLabel: false,
+    isByExpiry: mode === 'expiry', showGlobalExpiryDate: true, onToggleExpiry: () => {},
     onAddUsage: state.addUsage, onDeleteUsage: state.deleteUsage, onUpdateBenefit: state.updateBenefit, onAddCertificates: state.addCertificates,
   })));
 }
@@ -223,7 +223,8 @@ test('Boundless opening-date and welcome-certificate forms preserve account iden
     assert.equal(latest[0].benefits.filter(b => b.isCustom).length, 5);
     assert.equal(latest[0].details?.lastFour, '1111');
     assert.equal(latest[0].details?.notes, 'Keep notes');
-    assert.equal(Object.values(groupBenefitsByExpiry(latest)).flat().length, 5);
+    assert.equal(Object.values(groupBenefitsByExpiry(latest, new Date(year, 11, 30))).flat().length, 0);
+    assert.equal(Object.values(groupBenefitsByExpiry(latest, new Date(year, 11, 31))).flat().length, 5);
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -780,5 +781,76 @@ test('the transfer announcement follows the catalog and disappears on the effect
     assert.equal(container.querySelector('#transfer-detail-title')?.textContent, partner.name);
     await render(change.date);
     assert(!container.querySelector('.transfer-change-banner')?.textContent.includes(change.description));
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('audit - backdated Bilt redemption uses the earliest balance available on the selected day', async () => {
+  browser.localStorage.clear();
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1)[0];
+  const day = (offset: number) => format(addDays(new Date(), offset), 'yyyy-MM-dd');
+  const grants = [-1, 30].map(offset => createWelcomeCertificates({
+    type: 'bilt_cash', quantity: 1, amount: 20, issueDate: day(-10), expirationDate: day(offset),
+  })[0]);
+  card.benefits.push(...grants);
+  browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([card]));
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  try {
+    await act(async () => root.render(createElement(BenefitDashboard, {mode: 'card'})));
+    const cash = container.querySelector('.cash-balance-card')!;
+    await click(button(cash, 'Redeem cash'));
+    await fillControl(cash.querySelector('.cash-redemption-form input[type="number"]'), '10');
+    await fillControl(cash.querySelector('.cash-redemption-form input[type="date"]'), day(-2));
+    await act(async () => cash.querySelector('form.cash-redemption-form')!.dispatchEvent(new browser.Event('submit', {bubbles: true, cancelable: true})));
+    const stored = (JSON.parse(browser.localStorage.getItem('cc-benefit-tracker:cards')!) as CreditCard[])[0];
+    assert.deepEqual(grants.map(g => stored.benefits.find(b => b.id === g.id)?.usages.map(u => u.amount)), [[10], []]);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('the wallet can adopt a catalog fee and preserve a personal override after reload', async () => {
+  browser.localStorage.clear();
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1)[0];
+  card.annualFeeAmount = 0;
+  browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([card]));
+  const name = 'Bilt Palladium';
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  try {
+    await act(async () => root.render(createElement(Wallet)));
+    await openCardEditor(name);
+    await click(button(row(name), 'Use catalog fee ($495)'));
+    await enterDate(name, '2026-04-20');
+    await submitDate(name);
+    assert.equal(latest[0].annualFeeAmount, 495);
+    await openCardEditor(name);
+    await fillControl(row(name).querySelector('.wallet-card-editor input[type="number"]'), '315.25');
+    await submitDate(name);
+    const saved = normalizeCard(JSON.parse(browser.localStorage.getItem('cc-benefit-tracker:cards')!)[0]);
+    assert.equal(saved.annualFeeAmount, 315.25);
+    assert.equal(saved.annualFeeDate, '2026-04-20');
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('hidden Bilt balances can be restored and do not block new cash entry', async () => {
+  browser.localStorage.clear();
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1)[0];
+  const grant = createWelcomeCertificates({type: 'bilt_cash', quantity: 1, amount: 15,
+    issueDate: format(addDays(new Date(), -2), 'yyyy-MM-dd'), expirationDate: format(addDays(new Date(), 5), 'yyyy-MM-dd')})[0];
+  card.benefits.push({...grant, isHidden:true});
+  browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([card]));
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  try {
+    await act(async () => root.render(createElement(BenefitDashboard, {mode:'card'})));
+    assert.ok(button(container, 'Record cash'));
+    assert.doesNotMatch(container.textContent!, /\$15\.00/);
+    await act(async () => root.render(createElement(Wallet)));
+    await click(button(row('Bilt Palladium'), 'View details'));
+    await click(button(container, 'Show hidden Bilt Cash in tracker (1)'));
+    await act(async () => root.render(createElement(BenefitDashboard, {mode:'card'})));
+    assert.match(container.querySelector('.cash-balance-card')!.textContent!, /\$15\.00/);
   } finally { await act(async () => root.unmount()); container.remove(); }
 });

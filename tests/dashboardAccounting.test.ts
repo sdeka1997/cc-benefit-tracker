@@ -91,3 +91,22 @@ test('a partial application reimbursement consumes the entire interval, while sa
   assert.equal(groupBenefitsByExpiry(cards, now)['Fully Used'][0].id, credit.id);
   assert.equal(calculateDashboardStats(cards, new Date(2026, 11, 31)).availableToday, 120);
 });
+
+test('future closures stay active until the closing day and exclude later fee reminders', () => {
+  const cards = wallet([benefit()]);
+  Object.assign(cards[0], { closedDate:'2026-12-31', annualFeeDate:'2027-01-01', isAnnualFeeDateSet:true });
+  assert.equal(calculateDashboardStats(cards, now).availableToday, 100);
+  assert.equal(calculateDashboardStats(cards, new Date(2026,11,31)).availableToday, 0);
+  assert.deepEqual(groupAnnualFeesByExpiry(cards, now), {});
+});
+
+test('recurring credits and fee reminders return to the original leap day', async () => {
+  const {getPeriodEndDate} = await import('../src/utils/dateUtils.ts');
+  const b = benefit({frequency:'anniversary', accountAnniversary:'2024-02-29'});
+  const before = new Date(2028,1,28);
+  assert.equal(getPeriodEndDate(b, undefined, before)?.getDate(),28);
+  assert.equal(getPeriodStartDate(b, undefined, new Date(2028,1,29))?.getDate(),29);
+  const cards = wallet([b]);
+  Object.assign(cards[0], {annualFeeDate:'2024-02-29',isAnnualFeeDateSet:true});
+  assert.equal(Object.values(groupAnnualFeesByExpiry(cards,before)).flat()[0].daysLeft,1);
+});

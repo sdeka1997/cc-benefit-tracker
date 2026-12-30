@@ -141,3 +141,12 @@ test('My cards displays only the saved tier rather than another card group’s r
   assert.equal(hyatt.length, 1);
   assert.equal(ratioLabel(hyatt[0].ratio!), '1:1');
 });
+
+test('send calculator surfaces known minimums and increments before displaying an estimate', async () => {
+  const {sendConstraint} = await import('../src/utils/transferUtils.ts');
+  const rules = transferRules('chase', preferences);
+  assert.equal(sendConstraint(900,'chase',rules),'Min. 1,000');
+  assert.equal(sendConstraint(1500,'chase',rules),'Multiples of 1,000');
+  assert.equal(sendConstraint(2000,'chase',rules),null);
+  assert.equal(sendConstraint(500,'capital-one',null),'Min. 1,000');
+});

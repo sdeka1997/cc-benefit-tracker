@@ -18,7 +18,6 @@ interface BenefitItemProps {
   onDeleteUsage: (benefitId: string, usageId: string) => void;
   onUpdateBenefit?: (bId: string, updates: Partial<Benefit>) => void;
   annualFeeDate?: string;
-  hideBorder?: boolean;
   hideAddButton?: boolean;
 }
 
@@ -28,7 +27,6 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
   onDeleteUsage,
   onUpdateBenefit,
   annualFeeDate,
-  hideBorder,
   hideAddButton
 }) => {
   const [error, setError] = useState('');
@@ -73,7 +71,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
   const hasEditableExpiry = benefit.frequency === 'anniversary' && (!!benefit.requiresIssuance || !!benefit.isExpirationSet || !benefit.accountAnniversary || needsExpiration);
 
   return (
-    <div className="benefit-item" style={hideBorder ? { borderTop: 'none', marginTop: 0, paddingTop: 0 } : {}}>
+    <div className="benefit-item">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div style={{ flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>

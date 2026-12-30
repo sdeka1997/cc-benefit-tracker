@@ -14,7 +14,7 @@ export function assertWalletShape(value: unknown): asserts value is import('../t
   const usage = (item: unknown) => object(item) && typeof item.id === 'string' && typeof item.date === 'string' &&
     typeof item.amount === 'number' && strings(item, ['description', 'redemptionId']);
   const benefit = (item: unknown) => object(item) && typeof item.id === 'string' && typeof item.name === 'string' &&
-    typeof item.frequency === 'string' && strings(item, ['unit', 'category', 'issueDate', 'expirationDate', 'offerEndsOn', 'earnedMonth']) &&
+    typeof item.frequency === 'string' && strings(item, ['unit', 'category', 'issueDate', 'expirationDate', 'offerEndsOn', 'earnedMonth', 'annualAwardPeriodStart']) &&
     (item.usages === undefined || (Array.isArray(item.usages) && item.usages.every(usage)));
   const rate = (item: unknown) => object(item) && typeof item.category === 'string' &&
     typeof item.rate === 'string' && strings(item, ['details']);
