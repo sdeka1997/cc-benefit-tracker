@@ -6,7 +6,7 @@ import { useState } from 'react';
 import type { GroupedBenefits } from '../utils/groupingUtils';
 import { calculateBenefitMetrics } from '../utils/benefitMetrics';
 import { getAwardTitle } from '../utils/stringUtils';
-import { useExpirationEditor } from '../hooks/useExpirationEditor';
+import { CertificateRow } from './CertificateRow';
 import { BenefitTile } from './BenefitTile';
 
 type Certificate = GroupedBenefits[string][number];
@@ -18,7 +18,6 @@ interface Props {
 }
 export function CertificateGroupCard({ certificates, onAddUsage, onDeleteUsage, onUpdateBenefit }: Props) {
   const [error, setError] = useState('');
-  const editor = useExpirationEditor();
   const rows = certificates.map((certificate, index) => ({ certificate, index, metrics: calculateBenefitMetrics(certificate, certificate.annualFeeDate) })).sort((a, b) => Number(a.metrics.isFullyUsed) - Number(b.metrics.isFullyUsed) || (a.metrics.expiryDate?.getTime() ?? Infinity) - (b.metrics.expiryDate?.getTime() ?? Infinity));
   const remaining = rows.filter(row => !row.metrics.isFullyUsed).length;
   const next = rows.find(row => !row.metrics.isFullyUsed);
@@ -30,12 +29,24 @@ export function CertificateGroupCard({ certificates, onAddUsage, onDeleteUsage, 
     caption={next ? `Next expires ${next.metrics.expiryDate?.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · ${next.metrics.daysLeft} days left` : 'All certificates used'}>
     {error && <p role="alert" className="wallet-form-error">{error}</p>}
     <Disclosure className="certificate-group-list" label="Certificates" count={certificates.length}>
-      {rows.map(({ certificate, index, metrics }) => <div key={certificate.id} className={`certificate-individual ${metrics.isFullyUsed ? 'used' : ''}`} data-certificate-id={certificate.id}>
-        <div className="certificate-individual-info"><strong>Certificate {index + 1}</strong><span>{metrics.isFullyUsed ? 'Used' : `${metrics.daysLeft} days left`} · Expires {metrics.expiryDate?.toLocaleDateString() ?? 'not set'}</span></div>
-        <div className="certificate-individual-actions">{metrics.isFullyUsed ? <button type="button" className="wallet-text-button" onClick={() => { const usage = certificate.usages.filter(item => belongsToAward(certificate, item)).at(-1); if (usage) { try { onDeleteUsage(certificate.cardId, certificate.id, usage.id); setError(''); } catch (failure) { setError((failure as Error).message); } } }}>Undo</button> : <button type="button" className="btn btn-outline" onClick={() => { try { onAddUsage(certificate.cardId, certificate.id, 1, companion ? 'Companion award used' : upgrade ? 'Upgrade award used' : 'Free night redeemed', format(new Date(), 'yyyy-MM-dd')); setError(''); } catch (failure) { setError((failure as Error).message); } }}>Mark used</button>}
-        <button type="button" className="wallet-text-button" aria-label={`Edit expiration for certificate ${index + 1}`} onClick={() => { editor.begin(certificate); }}>Edit date</button></div>
-        {editor.id === certificate.id && <form className="certificate-expiry-form" onSubmit={event => { event.preventDefault(); try { editor.save(certificate, updates => onUpdateBenefit(certificate.cardId, certificate.id, updates)); setError(''); } catch (failure) { setError((failure as Error).message); } }}><label>Expiration<input type="date" required value={editor.date} onChange={event => editor.change(event.target.value)} /></label><button type="submit" className="btn btn-primary">Save</button><button type="button" className="wallet-text-button" onClick={editor.cancel}>Cancel</button></form>}
-      </div>)}
+      {rows.map(({ certificate, index, metrics }) => <CertificateRow key={certificate.id}
+        certificate={certificate} cardId={certificate.cardId} title={`Certificate ${index + 1}`}
+        caption={`${metrics.isFullyUsed ? 'Used' : `${metrics.daysLeft} days left`} · Expires ${metrics.expiryDate?.toLocaleDateString() ?? 'not set'}`}
+        used={metrics.isFullyUsed} onUpdateBenefit={onUpdateBenefit}>
+        {metrics.isFullyUsed ? <button type="button" className="wallet-text-button" onClick={() => {
+          const usage = certificate.usages.filter(item => belongsToAward(certificate, item)).at(-1);
+          if (!usage) return;
+          try {
+            onDeleteUsage(certificate.cardId, certificate.id, usage.id);
+            setError('');
+          } catch (failure) { setError((failure as Error).message); }
+        }}>Undo</button> : <button type="button" className="btn btn-outline" onClick={() => {
+          try {
+            onAddUsage(certificate.cardId, certificate.id, 1, companion ? 'Companion award used' : upgrade ? 'Upgrade award used' : 'Free night redeemed', format(new Date(), 'yyyy-MM-dd'));
+            setError('');
+          } catch (failure) { setError((failure as Error).message); }
+        }}>Mark used</button>}
+      </CertificateRow>)}
     </Disclosure>
   </BenefitTile>;
 }

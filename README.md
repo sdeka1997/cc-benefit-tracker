@@ -28,13 +28,18 @@ React + TypeScript + Vite · Firebase Auth (Google) · Firestore · deployed to 
 Actions
 
 Signing in with Google persists your cards to Firestore and keeps them live across devices via
-snapshot listeners. If sync is interrupted, use **Retry sync** to finish the device save
+snapshot listeners. The device keeps a copy of each pending upload so that an undo during
+a save can survive a reload. If sync is interrupted, use **Retry sync** to finish the device save
 before making more edits. An older wallet without an owner stays separate. When a card's
 unique account ID matches the cloud wallet, **Download earlier records** lets you compare
 the old copy and re-enter any missing edits. Unmatched cards remain on the device.
 
 Open **My Wallet → View details → Edit card** to review a personal annual fee or adopt
 the catalog amount. The tracker preserves existing fees when the catalog changes.
+
+To correct an expiration date after a certificate leaves the tracker, open **My Wallet →
+View details → Expired certificates → Edit date**. This updates the original certificate
+and preserves its redemption history and anniversary year.
 
 ## Running it
 

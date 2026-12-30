@@ -8,6 +8,25 @@ import { getPeriodEndDate, getPeriodStartDate, savedDate } from './dateUtils';
 import { benefitDateNeeded } from './benefitRules';
 import { isBenefitAvailable } from './cardStatus';
 
+function outsideAccountWindow(card: CreditCard, benefit: Benefit, day: Date) {
+  if (isBeforeOpening(card, day)) return 'The redemption date is before this account or award was available.';
+  const closed = savedDate(card.closedDate);
+  if (closed && !benefit.requiresIssuance && day >= startOfDay(closed)) return 'This recurring benefit stopped when the card was closed.';
+}
+
+/** A date correction must not invalidate existing entries. Preserve unrelated legacy history. */
+export function validateAccountWindowChange(before: CreditCard, after: CreditCard) {
+  if (before.closedDate === after.closedDate && before.details?.openedOn === after.details?.openedOn) return;
+  for (const benefit of after.benefits) {
+    for (const usage of benefit.usages) {
+      const day = savedDate(usage.date);
+      if (day && outsideAccountWindow(after, benefit, day) && !outsideAccountWindow(before, benefit, day)) {
+        throw new Error(`These account dates exclude a recorded use of ${benefit.name} on ${usage.date.slice(0, 10)}. Review the entry or the dates.`);
+      }
+    }
+  }
+}
+
 /** One gate for every newly recorded redemption, including cash allocations. */
 export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount: number, date: string, now = new Date()): void {
   const day = savedDate(date);
@@ -20,7 +39,8 @@ export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount:
   const units = benefit.unit && benefit.unit !== '$';
   if (units && !Number.isInteger(amount)) throw new Error('Use a whole number of certificates or passes.');
   if (!units && Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-7) throw new Error('Enter currency amounts to the nearest cent.');
-  if (isBeforeOpening(card, day)) throw new Error('The redemption date is before this account or award was available.');
+  const accountError = outsideAccountWindow(card, benefit, day);
+  if (accountError) throw new Error(accountError);
   const issued = savedDate(benefit.issueDate);
   const cycle = savedDate(benefit.annualAwardPeriodStart);
   for (const minimum of [issued, cycle]) if (minimum && startOfDay(day) < startOfDay(minimum)) throw new Error('The redemption date is before this account or award was available.');
@@ -31,8 +51,6 @@ export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount:
   const offerEnd = savedDate(benefit.offerEndsOn);
   const transition = savedDate(benefit.scheduledEndsOn);
   if ((offerEnd && day > endOfDay(offerEnd)) || (transition && startOfDay(day) >= startOfDay(transition))) throw new Error('This benefit was no longer available on that date.');
-  const closed = savedDate(card.closedDate);
-  if (closed && !benefit.requiresIssuance && day >= startOfDay(closed)) throw new Error('This recurring benefit stopped when the card was closed.');
   if (benefit.frequency === 'interval' && !benefit.requiresIssuance) {
     const months = benefit.resetIntervalMonths;
     if (!months || !Number.isInteger(months) || months <= 0) throw new Error('Confirm the reimbursement interval first.');
@@ -55,7 +73,7 @@ export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount:
   const total = usages.reduce((sum, usage) => sum + usage.amount, 0);
   if (Math.round((total + amount) * 100) > Math.round(benefit.totalAmount * 100)) throw new Error('The amount exceeds the remaining benefit balance.');
   // Closed-card issued certificates remain usable until their own expiration.
-  if (!benefit.requiresIssuance && !isBenefitAvailable(card, benefit) && !closed && !offerEnd && !transition) throw new Error('This benefit is not available.');
+  if (!benefit.requiresIssuance && !isBenefitAvailable(card, benefit) && !savedDate(card.closedDate) && !offerEnd && !transition) throw new Error('This benefit is not available.');
 }
 
 /** Local edits and sync merges must enforce the same limits without revalidating unrelated legacy history. */

@@ -587,3 +587,132 @@ test('unassigned legacy records without a unique match give a notice without exp
     assert.ok(storage.getItem('cc-benefit-tracker:recovery:unscoped-device'));
   } finally { await close(); }
 });
+
+for (const scenario of ['reload', 'sign out', 'another device edits the wallet', 'another device edits the same card']) {
+  test(`an undo survives a delayed server acknowledgment and ${scenario}`, async () => {
+    const original = auditWallet();
+    // Start from a wallet which has already been normalized and synced.
+    const { normalizeCard } = await import('../src/utils/migrationUtils.ts');
+    original.cards = JSON.parse(JSON.stringify(original.cards.map(normalizeCard)));
+    seed(original);
+    const cloud = fakeCloud(original);
+    const transact = cloud.transport.transact;
+    let release!: () => void;
+    const acknowledgment = new Promise<void>(resolve => { release = resolve; });
+    cloud.transport.transact = async (...args) => {
+      const committed = await transact(...args);
+      await acknowledgment;
+      return committed;
+    };
+    const account = original.cards[0].id;
+    const close = await mount(cloud.transport);
+    try {
+      await act(async () => api.wallet.addUsage(account, 'monthly', 20, 'Lunch', '2026-04-02'));
+      await settle();
+      const [usage] = cloud.remote.cards[0].benefits[0].usages;
+      assert.equal(usage.amount, 20);
+      await act(async () => api.wallet.deleteUsage(account, 'monthly', usage.id));
+      assert.equal(JSON.parse(storage.getItem(cardsKey)!)[0].benefits[0].usages.length, 0);
+      assert.notEqual(api.sync.syncStatus, 'synced');
+      if (scenario === 'sign out') await act(async () => api.sync.logout());
+      if (scenario === 'another device edits the wallet') cloud.remote.cards.push(card('remote-addition'));
+      if (scenario === 'another device edits the same card') cloud.remote.cards[0].annualFeeAmount = 95;
+    } finally {
+      await close();
+      cloud.transport.transact = transact;
+    }
+    const finish = await mount(cloud.transport);
+    try {
+      assert.equal(api.wallet.storedCards[0].benefits[0].usages.length, 0);
+      await settle();
+      assert.equal(cloud.remote.cards[0].benefits[0].usages.length, 0);
+      assert.equal(api.sync.syncStatus, 'synced');
+      if (scenario === 'another device edits the wallet') assert.equal(cloud.remote.cards[1].id, 'remote-addition');
+      if (scenario === 'another device edits the same card') assert.equal(cloud.remote.cards[0].annualFeeAmount, 95);
+    } finally {
+      await finish();
+      release();
+    }
+  });
+}
+
+test('an upload storage failure stops the transaction before it can commit', async () => {
+  const initial = state();
+  seed(initial);
+  const cloud = fakeCloud(initial), close = await mount(cloud.transport);
+  try {
+    failingStorageKey = 'cc-benefit-tracker:upload:' + uid;
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    await settle();
+    assert.equal(api.sync.syncStatus, 'error');
+    assert.deepEqual(cloud.remote, initial);
+    failingStorageKey = '';
+    await act(async () => api.sync.retrySync());
+    await settle();
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, false);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await close(); }
+});
+
+test('a listener refresh before the transaction reads the wallet cannot conceal a pending undo', async () => {
+  const initial = state();
+  seed(initial);
+  const cloud = fakeCloud(initial), close = await mount(cloud.transport);
+  try {
+    cloud.hold();
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    await settle();
+    assert.equal(cloud.transactions, 1);
+    await act(async () => cloud.emit());
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: true }));
+    await act(async () => cloud.release());
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, false);
+    assert.notEqual(api.sync.syncStatus, 'synced');
+    await settle();
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, true);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { cloud.release(); await close(); }
+});
+
+test('a failed commit after staging retains the local edit for retry', async () => {
+  const initial = state();
+  seed(initial);
+  const cloud = fakeCloud(initial), close = await mount(cloud.transport);
+  const transact = cloud.transport.transact;
+  try {
+    cloud.transport.transact = async (_uid, update) => {
+      update(clone(cloud.remote));
+      throw new Error('Commit failed');
+    };
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    await settle();
+    assert.equal(api.sync.syncStatus, 'error');
+    assert.deepEqual(cloud.remote, initial);
+    cloud.transport.transact = transact;
+    await act(async () => api.sync.retrySync());
+    await settle();
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, false);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await close(); }
+});
+
+test('a newer server undo after the listener echo wins over a delayed transaction result', async () => {
+  const initial = state();
+  seed(initial);
+  const cloud = fakeCloud(initial, true), close = await mount(cloud.transport);
+  const transact = cloud.transport.transact;
+  try {
+    cloud.transport.transact = async (...args) => {
+      const result = await transact(...args);
+      cloud.setRemote(initial);
+      cloud.emit();
+      return result;
+    };
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    await settle();
+    assert.equal(cloud.transactions, 1);
+    assert.equal(api.sync.settings.showGlobalExpiryDate, true);
+    assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), initial);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await close(); }
+});

@@ -1,4 +1,4 @@
-import { addMonths, differenceInCalendarMonths, addQuarters, addYears, differenceInDays, endOfDay, isValid, parseISO, startOfDay, startOfMonth, startOfQuarter, startOfYear, subDays } from 'date-fns';
+import { addDays, addMonths, differenceInCalendarMonths, addQuarters, addYears, differenceInDays, endOfDay, isValid, parseISO, startOfDay, startOfMonth, startOfQuarter, startOfYear, subDays } from 'date-fns';
 import type { Benefit } from '../types/index';
 import { annualAwardPeriod } from './annualAward';
 import { STATUS_COLORS } from '../constants';
@@ -18,9 +18,12 @@ function creditPeriod(benefit: Benefit, now: Date) {
   if (!anchor && !legacyEnd) return null;
   const months = intervalMonths(benefit) ?? 12;
   const origin = startOfDay(anchor ?? legacyEnd!);
+  // An opening date is the first eligible day. A saved expiration is the
+  // last eligible day. Shift each occurrence independently for leap years.
+  const boundary = (offset: number) => addDays(addMonths(origin, offset), anchor ? 0 : 1);
   let offset = Math.floor(differenceInCalendarMonths(now, origin) / months) * months;
-  if (addMonths(origin, offset) > now) offset -= months;
-  return { start: addMonths(origin, offset), end: subDays(addMonths(origin, offset + months), 1) };
+  if (boundary(offset) > now) offset -= months;
+  return { start: boundary(offset), end: subDays(boundary(offset + months), 1) };
 }
 
 /** Unknown receipt dates remain unknown; expiration is never used to invent issuance. */

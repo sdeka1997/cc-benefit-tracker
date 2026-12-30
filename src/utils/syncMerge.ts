@@ -1,7 +1,7 @@
 import type { CreditCard, UserSettings } from '../types/index';
-import { canonicalJson } from './structuralData';
+import { canonicalJson, cleanData } from './structuralData';
 import { normalizeCard } from './migrationUtils';
-import { validateUsageChanges } from './usageValidation';
+import { validateAccountWindowChange, validateUsageChanges } from './usageValidation';
 
 export interface SyncState { cards: CreditCard[]; settings: UserSettings; }
 export class SyncConflictError extends Error {
@@ -11,6 +11,24 @@ export class SyncConflictError extends Error {
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const equal = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
 const DERIVED = new Set(['reviewIssues', 'catalogUpdate', 'catalogRetired', 'accountAnniversary', 'needsAccountAnniversary', 'scheduleOpenedOn', 'scheduledEndsOn']);
+
+// A field-wise merge drops computed properties, while a full snapshot can
+// still contain them. Compare only persisted facts when checking for an echo.
+const persistedFields = (state: SyncState) =>
+  JSON.stringify(cleanData(state), (key, value) => DERIVED.has(key) ? undefined : value);
+
+/** The proposed commit may already be on the server along with other devices'
+ * edits. Only rebase later local edits if the server includes our write. */
+export function includesUpload(base: SyncState, remote: SyncState, expected: SyncState): boolean {
+  if (equal(remote, expected)) return true;
+  if (equal(remote, base)) return false;
+  try {
+    return persistedFields(mergeSyncState(base, expected, remote)) === persistedFields(remote);
+  } catch (error) {
+    if (error instanceof SyncConflictError) return false;
+    throw error;
+  }
+}
 
 /** Three-way merge: deletions are changes, and independent IDs/fields can merge. */
 export function mergeSyncState(base: SyncState, local: SyncState, remote: SyncState): SyncState {
@@ -60,8 +78,16 @@ export function mergeSyncState(base: SyncState, local: SyncState, remote: SyncSt
 function assertNewUsages(before: CreditCard[], after: CreditCard[]): void {
   for (const raw of after) {
     const card = normalizeCard(raw);
+    const previous = before.find(item => item.id === card.id);
+    if (previous) {
+      try {
+        validateAccountWindowChange(previous, card);
+      } catch {
+        throw new SyncConflictError([`wallet.cards[${card.id}].dates`]);
+      }
+    }
     for (const benefit of card.benefits ?? []) {
-      const old = before.find(item => item.id === card.id)?.benefits.find(item => item.id === benefit.id);
+      const old = previous?.benefits.find(item => item.id === benefit.id);
       try {
         validateUsageChanges(card, old, benefit);
       } catch {

@@ -13,13 +13,15 @@ interface Journal {
   remote: SyncState;
   settings: UserSettings;
   cards?: CreditCard[];
+  clearUpload?: boolean;
 }
 
-function finishCheckpoint(storage: DeviceStorage, { uid, settings, remote }: Journal) {
+function finishCheckpoint(storage: DeviceStorage, { uid, settings, remote, clearUpload }: Journal) {
   storage.setItem(syncSettingsKey(uid), JSON.stringify(settings));
   storage.setItem(syncBaseKey(uid), JSON.stringify(remote));
   storage.setItem(SYNC_OWNER_KEY, uid);
   storage.removeItem(pendingKey(uid));
+  if (clearUpload) storage.removeItem(uploadKey(uid));
   storage.removeItem(JOURNAL_KEY);
 }
 
@@ -45,7 +47,26 @@ export const SYNC_OWNER_KEY = 'cc-benefit-tracker:owner';
 export const WALLET_STORAGE_KEY = 'cc-benefit-tracker:cards';
 export const syncBaseKey = (uid: string) => `cc-benefit-tracker:sync-base:${uid}`;
 export const syncSettingsKey = (uid: string) => `cc-benefit-tracker:settings:${uid}`;
+const uploadKey = (uid: string) => `cc-benefit-tracker:upload:${uid}`;
 type DeviceStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+/** Save the proposed write before allowing the transaction to commit. A later
+ * local edit may undo the entire draft while the server response is in flight. */
+export function stageUpload(storage: DeviceStorage, uid: string, draft: SyncState, expected: SyncState) {
+  const same = canonicalJson(draft) === canonicalJson(expected);
+  storage.setItem(uploadKey(uid), JSON.stringify({ draft, expected: same ? undefined : expected }));
+}
+
+export function readUpload(storage: DeviceStorage, uid: string) {
+  const raw = storage.getItem(uploadKey(uid));
+  if (raw === null) return null;
+  const { draft, expected = draft } = JSON.parse(raw) as { draft: SyncState; expected?: SyncState };
+  for (const state of [draft, expected]) {
+    assertWalletShape(state?.cards);
+    if (typeof state.settings?.showGlobalExpiryDate !== 'boolean') throw new Error('The interrupted upload needs review.');
+  }
+  return { draft, expected };
+}
 
 export function readSyncBase(storage: DeviceStorage, uid: string): SyncState | null {
   try {
@@ -96,13 +117,14 @@ export function watchCheckpoint(storage: DeviceStorage, uid: string) {
   const cards = storage.getItem(WALLET_STORAGE_KEY);
   const settings = storage.getItem(syncSettingsKey(uid));
   const base = storage.getItem(syncBaseKey(uid));
+  const upload = storage.getItem(uploadKey(uid));
   return (editedCards?: CreditCard[]) => {
     requireCompleteCheckpoint(storage);
     const current = storage.getItem(WALLET_STORAGE_KEY);
     const sameWallet = editedCards
       ? current !== null && canonicalJson(JSON.parse(current)) === canonicalJson(editedCards)
       : current === cards;
-    if (!sameWallet || storage.getItem(SYNC_OWNER_KEY) !== owner ||
+    if (!sameWallet || storage.getItem(SYNC_OWNER_KEY) !== owner || storage.getItem(uploadKey(uid)) !== upload ||
         storage.getItem(syncSettingsKey(uid)) !== settings || storage.getItem(syncBaseKey(uid)) !== base) {
       throw new Error('The wallet changed in another tab. Reload before syncing.');
     }
@@ -116,7 +138,7 @@ export function preservePendingWallet(storage: DeviceStorage, uid: string) {
   const checkpoint = readDeviceCheckpoint(storage, uid);
   if (!checkpoint) return;
   const local = { cards: checkpoint.cards, settings: readSyncSettings(storage, uid) };
-  if (canonicalJson(local) === canonicalJson(checkpoint.base)) {
+  if (storage.getItem(uploadKey(uid)) === null && canonicalJson(local) === canonicalJson(checkpoint.base)) {
     storage.removeItem(pendingKey(uid));
     return;
   }
@@ -137,11 +159,12 @@ export function readPendingWallet(storage: DeviceStorage, uid: string) {
 }
 
 /** Never acknowledge a remote baseline until its merged device copy is durable. */
-export function persistSyncCheckpoint({ storage, uid, local, remote, saveCards, publishLocal }: {
+export function persistSyncCheckpoint({ storage, uid, local, remote, saveCards, publishLocal, clearUpload }: {
   storage: DeviceStorage;
   uid: string;
   local: SyncState;
   remote: SyncState;
+  clearUpload: boolean;
   saveCards: (cards: CreditCard[]) => void;
   publishLocal: (state: SyncState) => void;
 }): void {
@@ -152,7 +175,7 @@ export function persistSyncCheckpoint({ storage, uid, local, remote, saveCards, 
     if (owner) preservePendingWallet(storage, owner);
     storage.removeItem(SYNC_OWNER_KEY);
   }
-  const journal: Journal = { uid, remote, settings: local.settings };
+  const journal: Journal = { uid, remote, settings: local.settings, clearUpload };
   if (JSON.stringify(local.cards) !== JSON.stringify(remote.cards)) journal.cards = local.cards;
   storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
   try {

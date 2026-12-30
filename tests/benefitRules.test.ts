@@ -146,3 +146,30 @@ test('application reimbursement becomes available after four years without reset
   credit.usages.push(usage(120));
   assert.equal(calculateBenefitMetrics(credit).remaining, 0);
 });
+
+test('a saved recurring credit expiration stays inclusive without an account anniversary', () => {
+  const card = account('cap1-venture-x');
+  const travel = card.benefits[0];
+  travel.expirationDate = new Date(2026, 11, 30, 12).toISOString();
+  travel.isExpirationSet = true;
+  travel.usages = [usage(300, '2026-11-12')];
+  const benefit = normalizeCard(card).benefits[0];
+  const lastDay = new Date(2026, 11, 30, 23, 59);
+  const resetDay = new Date(2026, 11, 31);
+  assert.equal(calculateBenefitMetrics(benefit, undefined, lastDay).remaining, 0);
+  assert.equal(format(getPeriodEndDate(benefit, undefined, lastDay)!, 'yyyy-MM-dd'), '2026-12-30');
+  assert.equal(calculateBenefitMetrics(benefit, undefined, resetDay).remaining, 300);
+  assert.equal(format(getPeriodStartDate(benefit, undefined, resetDay)!, 'yyyy-MM-dd'), '2026-12-31');
+  card.details = { openedOn: '2025-12-30', notes: '', earningRates: [], rewardProgram: '' };
+  assert.equal(calculateBenefitMetrics(normalizeCard(card).benefits[0], undefined, lastDay).remaining, 300);
+});
+
+test('legacy leap-day deadlines return to February 29 without skipping a day', () => {
+  const credit = account('cap1-venture-x').benefits[0];
+  credit.expirationDate = '2024-02-29';
+  credit.isExpirationSet = true;
+  const day = new Date(2028, 1, 29);
+  assert.equal(format(getPeriodStartDate(credit, undefined, day)!, 'yyyy-MM-dd'), '2027-03-01');
+  assert.equal(format(getPeriodEndDate(credit, undefined, day)!, 'yyyy-MM-dd'), '2028-02-29');
+  assert.equal(format(getPeriodStartDate(credit, undefined, addDays(day, 1))!, 'yyyy-MM-dd'), '2028-03-01');
+});

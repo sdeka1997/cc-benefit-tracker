@@ -24,12 +24,17 @@ export const isBenefitAvailable = (card: CreditCard, benefit: Benefit, now = new
   return !isCardClosed(card, now);
 };
 
+export function isExpiredCertificate(benefit: Benefit, now = new Date()): boolean {
+  return !!(benefit.requiresIssuance && benefit.certificateType && benefit.isExpirationSet &&
+    benefit.expirationDate && endOfDay(parseISO(benefit.expirationDate)) < now);
+}
+
 /** Wallet configuration includes scheduled perks even before they become usable. */
 export const getManagedBenefits = (card: CreditCard, now = new Date()): Benefit[] => {
   const period = annualAwardPeriod(card.details?.openedOn, now, card.details?.anniversaryOn);
   return card.benefits.filter(benefit => {
     if (benefit.manualOnly) return false;
-    if (isBenefitAvailable(card, benefit, now)) return true;
+    if (isBenefitAvailable(card, benefit, now) || isExpiredCertificate(benefit, now)) return true;
     if (isCardClosed(card, now) || benefit.requiresIssuance) return false;
     return benefit.scheduleOnly || (benefit.annualCardBenefit && !period?.eligible);
   });

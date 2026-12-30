@@ -11,6 +11,7 @@ import { createWelcomeCertificates } from '../utils/certificates';
 import type { WelcomeCertificateInput } from '../utils/certificates';
 import { feeDateToISO, withAnnualFeeDate } from '../utils/annualFeeDate';
 import { normalizeCard } from '../utils/migrationUtils';
+import { validateAccountWindowChange } from '../utils/usageValidation';
 import { createSelectedCardAccounts } from '../utils/cardCatalog';
 import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
 import { requireCompleteCheckpoint, SYNC_OWNER_KEY, WALLET_STORAGE_KEY as STORAGE_KEY } from '../utils/syncPersistence';
@@ -66,7 +67,9 @@ export const useCreditCards = () => {
     setStoredCards(previous => updateAccount(previous, cardId, card => {
       const opening = savedDate(card.details?.openedOn);
       if (opening && day < opening) throw new Error('The closing date cannot precede the opening date.');
-      return { ...card, closedDate };
+      const next = { ...card, closedDate };
+      validateAccountWindowChange(card, normalizeCard(next));
+      return next;
     }));
   };
 
@@ -122,7 +125,9 @@ export const useCreditCards = () => {
         const dated = feeDate === undefined ? card : feeDate === ''
           ? { ...card, annualFeeDate: '', isAnnualFeeDateSet: false }
           : withAnnualFeeDate([card], id, feeDate)[0];
-        return { ...dated, annualFeeAmount: feeAmount ?? dated.annualFeeAmount, details: { ...card.details, ...details } };
+        const next = { ...dated, annualFeeAmount: feeAmount ?? dated.annualFeeAmount, details: { ...card.details, ...details } };
+        validateAccountWindowChange(card, normalizeCard(next));
+        return next;
       }));
     },
     deleteCard,

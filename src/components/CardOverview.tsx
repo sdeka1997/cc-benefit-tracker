@@ -8,9 +8,7 @@ import type { CardDetails, CreditCard } from '../types/index';
 import { getCardDetails, getCardReference, sameEarningRates, CARD_DETAILS_VERIFIED } from '../data/cardDetails';
 import { canonicalJson } from '../utils/structuralData';
 import { annualFeeDateInput } from '../utils/annualFeeDate';
-import { getManagedBenefits } from '../utils/cardStatus';
 import { accountSuffix, getDisplayCardName } from '../utils/stringUtils';
-import { trackedPerkCount, isBiltCash } from '../utils/cashBalances';
 import { OpeningDateField } from './OpeningDateField';
 
 // Compare with the values shown when editing began. Treat coupled fields (e.g.
@@ -31,7 +29,7 @@ export function CardArtwork({ card }: { card: CreditCard }) {
   return <div className={`wallet-art wallet-art-${reference?.color ?? 'slate'}`} aria-hidden="true"><div className="wallet-art-heading"><span>{card.issuer}</span><CardIcon size={18} /></div><strong>{getDisplayCardName(card.name, card.issuer)}</strong><small>{reference?.rewardProgram ?? 'Your card'}</small></div>;
 }
 
-export function CardOverview({ card, onSave, children, accountActions }: { card: CreditCard; onSave: (id: string, details: CardDetails, annualFeeDate?: string, annualFeeAmount?: number) => void; children?: ReactNode; accountActions?: ReactNode }) {
+export function CardOverview({ card, visibleBenefits, onSave, children, accountActions }: { card: CreditCard; visibleBenefits: number; onSave: (id: string, details: CardDetails, annualFeeDate?: string, annualFeeAmount?: number) => void; children?: ReactNode; accountActions?: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState<'card' | 'rates' | null>(null);
   const [draft, setDraft] = useState<CardDetails>(getCardDetails(card));
@@ -49,7 +47,6 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
   const name = getDisplayCardName(card.name, card.issuer);
   const suffix = accountSuffix(details.lastFour);
   const status = isCardClosed(card) ? 'Closed' : isBeforeOpening(card) ? 'Upcoming' : 'Active';
-  const visibleBenefits = trackedPerkCount(getManagedBenefits(card).filter(benefit => !isBiltCash(benefit)));
   const closeDetails = () => { setExpanded(false); setEditing(null); setSaved(false); setSaveError(''); };
   useEffect(() => {
     if (!expanded || !dialog.current) return;
@@ -133,7 +130,12 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
           <label>Annual fee ($)<input type="number" min="0" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
           {publishedFee !== undefined && Number(amount) !== publishedFee && <button type="button" className="wallet-text-button" onClick={() => setAmount(String(publishedFee))}>Use catalog fee (${publishedFee})</button>}
         </div>
-        {reference?.planVariants && <div className="wallet-plan-fields"><label>Benefit plan<select value={String(draft[reference.planVariants.selectionField] ?? '')} onChange={e => setDraft({...draft,[reference.planVariants!.selectionField]: e.target.value || undefined})}><option value="">Not selected — keep saved settings</option>{Object.entries(reference.planVariants.variants).map(([key,variant])=><option key={key} value={key}>{variant.label}</option>)}</select></label>{reference.planVariants.variants[String(draft[reference.planVariants.selectionField])]?.requiresEffectiveDate && <label>New benefits effective date<input type="date" required value={String(draft[reference.planVariants.effectiveDateField] ?? '')} onChange={e=>setDraft({...draft,[reference.planVariants!.effectiveDateField]:e.target.value})} /></label>}<p className="wallet-muted">{reference.planVariants.description}</p></div>}
+        {reference?.planVariants && <div className="wallet-plan-fields"><label>Benefit plan<select value={String(draft[reference.planVariants.selectionField] ?? '')} onChange={event => {
+          const plans = reference.planVariants!;
+          const selection = event.target.value;
+          setDraft({ ...draft, [plans.selectionField]: selection || undefined,
+            [plans.effectiveDateField]: plans.variants[selection]?.requiresEffectiveDate ? draft[plans.effectiveDateField] : '' });
+        }}><option value="">Not selected — keep saved settings</option>{Object.entries(reference.planVariants.variants).map(([key,variant])=><option key={key} value={key}>{variant.label}</option>)}</select></label>{reference.planVariants.variants[String(draft[reference.planVariants.selectionField])]?.requiresEffectiveDate && <label>New benefits effective date<input type="date" required value={String(draft[reference.planVariants.effectiveDateField] ?? '')} onChange={e=>setDraft({...draft,[reference.planVariants!.effectiveDateField]:e.target.value})} /></label>}<p className="wallet-muted">{reference.planVariants.description}</p></div>}
         <label>Notes<textarea value={draft.notes} maxLength={3000} rows={2} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></label>
         <div className="wallet-editor-actions"><button type="submit" className="btn btn-primary">Save card</button><button type="button" className="btn btn-outline" onClick={() => { setEditing(null); setSaveError(''); }}>Cancel</button></div>
         {accountActions}

@@ -48,3 +48,10 @@ test('refreshed rules exclude 4% Bilt Cash and flag a future effective date', ()
   assert.ok(getCardReference(card)?.variantNote?.includes('2099-01-01'));
   assert.equal(details.biltEffectiveOn, '2099-01-01');
 });
+
+test('a stale refresh date on an existing legacy account cannot hide the published table', () => {
+  const card = bilt();
+  card.details = { biltBenefitPlan: 'legacy', biltEffectiveOn: '2099-06-01', earningRatesSource: 'published', earningRates: [], notes: '', rewardProgram: 'Bilt' };
+  assert.ok(getCardDetails(card).earningRates.some(row => row.rate === '4% Bilt Cash'));
+  assert.doesNotMatch(getCardReference(card)!.variantNote!, /2099/);
+});

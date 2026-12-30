@@ -116,3 +116,19 @@ test('an identical wallet belonging to another account cannot receive edits from
     assert.equal(browser.localStorage.getItem(key), '[]');
   } finally { await unmount(); }
 });
+
+test('changing account dates cannot strand recurring entries outside the account lifetime', async () => {
+  const cards = wallet();
+  cards[0].benefits = [{ id: 'credit', name: 'Credit', frequency: 'monthly', periodType: 'calendar',
+    category: 'Other', totalAmount: 20, usedAmount: 5, usages: [{ id: 'entry', date: '2026-01-01', amount: 5, description: 'Lunch' }] }];
+  browser.localStorage.clear();
+  browser.localStorage.setItem(key, JSON.stringify(cards));
+  const unmount = await mount();
+  try {
+    assert.throws(() => api.closeCard('account', '2026-01-01'), /recorded use/);
+    assert.throws(() => api.updateCardDetails('account', { openedOn: '2026-01-02', notes: '', rewardProgram: '', earningRates: [] }), /recorded use/);
+    assert.deepEqual(JSON.parse(browser.localStorage.getItem(key)!), cards);
+    await act(async () => api.closeCard('account', '2026-01-02'));
+    assert.equal(api.storedCards[0].closedDate, '2026-01-02');
+  } finally { await unmount(); }
+});

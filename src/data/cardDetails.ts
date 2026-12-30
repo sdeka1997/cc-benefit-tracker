@@ -98,7 +98,7 @@ export const getCardReference = (card: CreditCard): CardReference | undefined =>
   const selected = typeof selection === 'string' ? plans.variants[selection] : undefined;
   if (!selected) return { ...reference, variantNote: 'Select your confirmed benefit plan in Edit card.' };
   const effective = card.details?.[plans.effectiveDateField];
-  if (typeof effective === 'string' && effective > format(new Date(), 'yyyy-MM-dd')) return { ...reference, earningRates: [], variantNote: `${selected.note} begins ${effective}. Your current earning election is not recorded; saved custom rates are preserved.` };
+  if (selected.requiresEffectiveDate && typeof effective === 'string' && effective > format(new Date(), 'yyyy-MM-dd')) return { ...reference, earningRates: [], variantNote: `${selected.note} begins ${effective}. Your current earning election is not recorded; saved custom rates are preserved.` };
   return { ...reference, earningRates: selected.earningRates, highlights: selected.highlights, variantNote: selected.note };
 };
 

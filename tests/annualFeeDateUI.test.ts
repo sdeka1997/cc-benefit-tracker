@@ -854,3 +854,63 @@ test('hidden Bilt balances can be restored and do not block new cash entry', asy
     assert.match(container.querySelector('.cash-balance-card')!.textContent!, /\$15\.00/);
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
+
+test('switching from a scheduled Bilt refresh to legacy removes the hidden date and restores the rates', async () => {
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1)[0];
+  browser.localStorage.clear();
+  browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([card]));
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  try {
+    await act(async () => root.render(createElement(Wallet)));
+    const name = 'Bilt Palladium';
+    await openCardEditor(name);
+    await fillControl(row(name).querySelector('.wallet-plan-fields select'), 'refreshed');
+    await fillControl(row(name).querySelector('.wallet-plan-fields input'), '2099-06-01');
+    await submitDate(name);
+    assert.equal(latest[0].details?.biltEffectiveOn, '2099-06-01');
+    await openCardEditor(name);
+    await fillControl(row(name).querySelector('.wallet-plan-fields select'), 'legacy');
+    await submitDate(name);
+    assert.equal(latest[0].details?.biltBenefitPlan, 'legacy');
+    assert.equal(latest[0].details?.biltEffectiveOn, '');
+    assert.ok(row(name).querySelector('.wallet-rates')?.textContent?.includes('4% Bilt Cash'));
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+for (const product of ['atmos-summit', 'chase-bonvoy-boundless']) {
+  test(`${product} allows correction of an expired renewal without counting it twice`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 30, 12) });
+    const { applyBenefitUpdates } = await import('../src/utils/benefitUpdates.ts');
+    const { getTrackedBenefits } = await import('../src/utils/cardStatus.ts');
+    const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === product)!, 1)[0];
+    card.details = { openedOn: '2025-08-20', rewardProgram: '', earningRates: [], notes: '' };
+    const award = card.benefits.find(b => b.annualCardBenefit)!;
+    const mistaken = applyBenefitUpdates(card, [{ benefitId: award.id, updates: { isExpirationSet: true, expirationDate: '2026-08-21' } }]);
+    browser.localStorage.clear();
+    browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([mistaken]));
+    const container = browser.document.createElement('div');
+    browser.document.body.append(container);
+    const root = createRoot(container as unknown as HTMLDivElement);
+    try {
+      await act(async () => root.render(createElement(Wallet)));
+      const matching = () => getTrackedBenefits(latest[0]).filter(b => b.catalogBenefitId === award.catalogBenefitId);
+      assert.equal(matching().length, 0);
+      await click(button(container, 'View details'));
+      const archive = [...container.querySelectorAll('summary')].find(s => s.textContent === 'Expired certificates (1)');
+      await click(archive);
+      const row = archive!.parentElement!;
+      assert.match(row.textContent!, /Expired Aug 21, 2026/);
+      assert.ok(!row.textContent?.includes('Mark used'));
+      await click(button(row, 'Edit date'));
+      await fillControl(row.querySelector('input'), '2027-08-21');
+      await act(async () => row.querySelector('form')!.dispatchEvent(new browser.Event('submit', { bubbles: true, cancelable: true })));
+      assert.equal(container.textContent?.includes('Expired certificates'), false);
+      assert.deepEqual(matching().map(b => b.id), [award.id]);
+      assert.equal(matching()[0].expirationDate, '2027-08-21');
+      assert.equal(matching()[0].annualAwardPeriodStart, '2026-08-20');
+      assert.equal(getTrackedBenefits(latest[0], new Date(2027, 7, 20)).filter(b => b.catalogBenefitId === award.catalogBenefitId).length, 2);
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  });
+}

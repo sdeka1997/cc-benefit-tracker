@@ -6,15 +6,15 @@ import type { CloudSyncTransport } from '../utils/cloudSyncTransport';
 import {
   DEFAULT_SYNC_SETTINGS, SYNC_OWNER_KEY, syncSettingsKey, readDeviceCheckpoint, readSyncSettings,
   recoverCheckpoint, parseCloudState, persistSyncCheckpoint, watchCheckpoint, preservePendingWallet, readPendingWallet,
+  stageUpload, readUpload,
 } from '../utils/syncPersistence';
 import type { CreditCard, UserSettings } from '../types/index';
 import { canonicalJson } from '../utils/structuralData';
-import { mergeSyncState, SyncConflictError } from '../utils/syncMerge';
+import { includesUpload, mergeSyncState, SyncConflictError } from '../utils/syncMerge';
 import type { SyncState } from '../utils/syncMerge';
 
 const DEFAULT_SETTINGS = DEFAULT_SYNC_SETTINGS;
 interface Conflict { paths: string[]; local: SyncState; remote: SyncState; }
-interface PendingSave { draft: SyncState; expected?: SyncState; }
 export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: CreditCard[]) => void, storageError = '', transport: CloudSyncTransport = firebaseSyncTransport) => {
   const [user, setUser] = useState<User | null>(null);
   const [walletReady, setWalletReady] = useState(false);
@@ -30,7 +30,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
   const base = useRef<SyncState | null>(null);
   const readyUser = useRef<string | null>(null);
   const activeUser = useRef<string | null>(null);
-  const saving = useRef<PendingSave | null>(null);
+  const saving = useRef<symbol | null>(null);
   const deviceOwner = useRef<string | null>(null);
   const blocked = useRef(false);
   const snapshotVersion = useRef(0);
@@ -41,10 +41,10 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     if (!checkStorage.current) throw new Error('Wallet storage is unavailable. Retry syncing.');
     checkStorage.current(base.current ? latest.current.cards : undefined);
   }, []);
-  const acceptSnapshot = useCallback((uid: string, local: SyncState, remote: SyncState) => {
+  const acceptSnapshot = useCallback((uid: string, local: SyncState, remote: SyncState, clearUpload = true) => {
     checkCurrent();
     try {
-      persistSyncCheckpoint({ storage: localStorage, uid, local, remote, saveCards: setLocalCards, publishLocal: state => {
+      persistSyncCheckpoint({ storage: localStorage, uid, local, remote, clearUpload, saveCards: setLocalCards, publishLocal: state => {
         deviceOwner.current = uid;
         latest.current = state;
         setSettings(state.settings);
@@ -84,7 +84,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         base.current = cached.base;
       } else if (current) {
         const pending = readPendingWallet(localStorage, current.uid);
-        if (pending) acceptSnapshot(current.uid, pending.local, pending.base);
+        if (pending) acceptSnapshot(current.uid, pending.local, pending.base, false);
       }
     } catch (error) {
       checkStorage.current = null;
@@ -100,7 +100,14 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     setRecovery(null); setConflict(null); setSyncError(loadError); setUser(current);
     setSyncStatus(loadError ? 'error' : current ? 'loading' : 'idle');
   }, [storageError, setLocalCards, acceptSnapshot]);
-  useEffect(() => transport.observeAuth(restoreSession), [transport, restoreSession]);
+  useEffect(() => {
+    const unsubscribe = transport.observeAuth(restoreSession);
+    return () => {
+      activeUser.current = null;
+      saving.current = null;
+      unsubscribe();
+    };
+  }, [transport, restoreSession]);
 
   const retrySync = () => {
     if (!user || activeUser.current !== user.uid) return;
@@ -120,11 +127,11 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       try {
         checkCurrent();
         const remote = parseCloudState(snapshot.data, base.current);
-        // Firestore may deliver our write through the listener before the
-        // transaction promise resolves. Only rebase on an exact echo.
-        const pending = saving.current;
-        const previous = pending?.expected && canonicalJson(pending.expected) === canonicalJson(remote)
-          ? pending.draft : base.current;
+        // An acknowledgment can arrive here before the transaction resolves,
+        // or on a fresh page after a reload or account switch.
+        const upload = base.current && readUpload(localStorage, uid);
+        const acknowledged = !!(base.current && upload && includesUpload(base.current, remote, upload.expected));
+        const previous = acknowledged && upload ? upload.draft : base.current;
         let merged: SyncState;
         let unmatched: RecoveryOffer | null = null;
         if (blocked.current) {
@@ -149,11 +156,11 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
           fail(error);
           return;
         }
-        acceptSnapshot(uid, merged, remote);
+        acceptSnapshot(uid, merged, remote, acknowledged || !saving.current);
         const offer = findRecovery(uid, remote.cards);
         setRecovery(current => offer ?? unmatched ?? (current?.uid === uid && !current.cards.length ? current : null));
         setSyncError('');
-        setSyncStatus(canonicalJson(merged) === canonicalJson(remote) ? 'synced' : 'loading');
+        setSyncStatus(!saving.current && canonicalJson(merged) === canonicalJson(remote) ? 'synced' : 'loading');
       } catch (error) { fail(error); }
     }, fail);
     return () => { disposed = true; unsubscribe(); };
@@ -162,17 +169,18 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
   useEffect(() => {
     if (!user || !serverConfirmed || readyUser.current !== user.uid || !base.current || blocked.current || persistenceFailed.current) return;
     const local = { cards: localCards, settings };
+    if (saving.current) return;
     if (canonicalJson(local) === canonicalJson(base.current)) { setSyncStatus('synced'); return; }
     const uid = user.uid;
     setSyncStatus('loading');
     const timer = setTimeout(async () => {
       if (saving.current || activeUser.current !== uid || blocked.current || persistenceFailed.current || !base.current) return;
-      const pending: PendingSave = { draft: latest.current };
+      const pending = Symbol();
       saving.current = pending;
       setSyncStatus('loading');
       const original = base.current;
-      const { draft } = pending;
-      const version = snapshotVersion.current;
+      const draft = latest.current;
+      let version = snapshotVersion.current;
       let succeeded = false;
       let remoteSeen = original;
       try {
@@ -180,12 +188,18 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         const committed = await transport.transact(uid, remote => {
           if (saving.current !== pending || activeUser.current !== uid) throw new Error('Account changed before saving.');
           checkCurrent();
+          // A refresh while waiting for the transaction read predates this
+          // attempt. Only later listener changes can supersede its result.
+          version = snapshotVersion.current;
           remoteSeen = remote;
-          pending.expected = mergeSyncState(original, draft, remote);
-          return pending.expected;
+          const expected = mergeSyncState(original, draft, remote);
+          stageUpload(localStorage, uid, draft, expected);
+          checkStorage.current = watchCheckpoint(localStorage, uid);
+          return expected;
         }, original);
         if (saving.current !== pending || activeUser.current !== uid || blocked.current || persistenceFailed.current) return;
-        if (snapshotVersion.current === version) {
+        if (snapshotVersion.current === version ||
+            (readUpload(localStorage, uid) && canonicalJson(base.current) === canonicalJson(remoteSeen))) {
           remoteSeen = committed;
           // Preserve edits made while the transaction was in flight, and adopt
           // any concurrent remote records before acknowledging this baseline.

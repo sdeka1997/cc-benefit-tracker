@@ -61,3 +61,31 @@ test('a concurrent expiry edit cannot invalidate a redemption recorded by anothe
   assert.throws(() => mergeSyncState(base, local, remote), SyncConflictError);
   assert.throws(() => mergeSyncState(base, remote, local), SyncConflictError);
 });
+
+test('account closure and opening corrections conflict with incompatible concurrent usage in either order', () => {
+  const base = state();
+  const credit = base.cards[0].benefits[0];
+  Object.assign(credit, { requiresIssuance: false, frequency: 'monthly', isExpirationSet: false });
+  const spent = clone(base);
+  spent.cards[0].benefits[0].usages = [usage('purchase')];
+  for (const change of [{ closedDate: '2026-01-01' }, { details: { openedOn: '2026-01-02' } }]) {
+    const dated = clone(base);
+    Object.assign(dated.cards[0], change);
+    assert.throws(() => mergeSyncState(base, dated, spent), SyncConflictError);
+    assert.throws(() => mergeSyncState(base, spent, dated), SyncConflictError);
+  }
+  const closedLater = clone(base);
+  closedLater.cards[0].closedDate = '2026-01-02';
+  for (const [mine, theirs] of [[spent, closedLater], [closedLater, spent]]) {
+    assert.deepEqual(mergeSyncState(base, mine, theirs).cards[0].benefits[0].usages, [usage('purchase')]);
+  }
+});
+
+test('closure does not prevent the use of a separately issued certificate', () => {
+  const base = state(), closed = clone(base), spent = clone(base);
+  closed.cards[0].closedDate = '2025-12-31';
+  spent.cards[0].benefits[0].usages = [usage('certificate')];
+  for (const [mine, theirs] of [[spent, closed], [closed, spent]]) {
+    assert.equal(mergeSyncState(base, mine, theirs).cards[0].benefits[0].usages.length, 1);
+  }
+});

@@ -4,6 +4,8 @@ import { getCardReference } from '../data/cardDetails';
 import React, { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { CreditCard } from '../types/index';
+import { CertificateRow } from './CertificateRow';
+import { Disclosure } from './Disclosure';
 import { CardActions } from './CardActions';
 import { formatBenefitValue, getBenefitScheduleLabel, formatSavedDate } from '../utils/formatUtils';
 import { CardOverview } from './CardOverview';
@@ -13,7 +15,7 @@ import { getCardTitle, getAwardTitle } from '../utils/stringUtils';
 import { IndependentCardGrid } from './IndependentCardGrid';
 import { annualAwardPeriod } from '../utils/annualAward';
 import { getCardDetails } from '../data/cardDetails';
-import { getTrackedBenefits, getManagedBenefits } from '../utils/cardStatus';
+import { getTrackedBenefits, getManagedBenefits, isExpiredCertificate } from '../utils/cardStatus';
 import { benefitDateNeeded, annualCertificateExpirationNeeded } from '../utils/benefitRules';
 import { cashSummary, isBiltCash, trackedPerkCount } from '../utils/cashBalances';
 
@@ -39,17 +41,18 @@ const CardManagementItem: React.FC<CardManagementItemProps> = ({
   const [error, setError] = useState('');
   const updateBenefit: BenefitUpdateHandler = (...args) => { try { onUpdateBenefit(...args); setError(''); } catch (failure) { setError((failure as Error).message); } };
   const isClosed = isCardClosed(card);
-  const managed = getManagedBenefits(card);
-  const listedBenefits = managed.filter(benefit => !isBiltCash(benefit));
+  const now = new Date();
+  const managed = getManagedBenefits(card, now);
+  const expired = managed.filter(benefit => isExpiredCertificate(benefit, now));
+  const listedBenefits = managed.filter(benefit => !isBiltCash(benefit) && !isExpiredCertificate(benefit, now));
   const hiddenCash = card.benefits.filter(b => isBiltCash(b) && b.isHidden);
   const remainingCash = isClosed ? cashSummary(managed.filter(isBiltCash)).remaining : 0;
   const awardPeriod = annualAwardPeriod(card.details?.openedOn, new Date(), card.details?.anniversaryOn);
-  const certificates = card.benefits.filter(b => b.startsAfterFirstAnniversary);
   const certificateTypes = getCardReference(card)?.manualAwardTypes ?? [];
 
   return (
     <div className="card wallet-card" style={{ opacity: isClosed ? 0.75 : 1 }}>
-      <CardOverview card={card} onSave={onUpdateCardDetails} accountActions={<CardActions card={card} onClose={onCloseCard} onReopen={onReopenCard} onDelete={onDeleteCard} />}>
+      <CardOverview card={card} visibleBenefits={listedBenefits.length} onSave={onUpdateCardDetails} accountActions={<CardActions card={card} onClose={onCloseCard} onReopen={onReopenCard} onDelete={onDeleteCard} />}>
       {error && <p className="wallet-form-error" role="alert">{error}</p>}
       {hiddenCash.length > 0 && <button type="button" className="wallet-text-button" onClick={() => {
         const [first, ...rest] = hiddenCash;
@@ -57,9 +60,9 @@ const CardManagementItem: React.FC<CardManagementItemProps> = ({
       }}>Show hidden Bilt Cash in tracker ({hiddenCash.length})</button>}
       {remainingCash > 0 && <p className="wallet-muted">{formatBenefitValue(remainingCash)} in Bilt Cash remains on this closed card.</p>}
       {isClosed && !listedBenefits.length && !remainingCash && <p className="wallet-muted">No active perks. Your history is still saved.</p>}
-      {(listedBenefits.length > 0 || (!isClosed && certificates.length === 0)) && <div className="wallet-tracked-perks">
+      {(listedBenefits.length > 0 || !isClosed) && <div className="wallet-tracked-perks">
         <h4 style={{ fontSize: '0.9rem', marginBottom: '0.5rem', color: 'var(--text-muted)' }}>
-          {isClosed ? 'Still active' : 'Tracked perks'} ({trackedPerkCount(listedBenefits)})
+          {isClosed ? 'Still active' : 'Tracked perks'} ({listedBenefits.length})
         </h4>
         {!listedBenefits.length && <p className="wallet-muted">No recurring credits, passes, or certificates to track.</p>}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -99,6 +102,11 @@ const CardManagementItem: React.FC<CardManagementItemProps> = ({
         {!isClosed && certificateTypes.length > 0 && onAddCertificates && <AddWelcomeCertificates types={certificateTypes as NonNullable<WelcomeCertificateInput['type']>[]} onAdd={input => onAddCertificates(card.id, input)} />}
       </div>}
 
+      {expired.length > 0 && <Disclosure label="Expired certificates" count={expired.length}>
+        {expired.map(benefit => <CertificateRow key={benefit.id} certificate={benefit} cardId={card.id}
+          title={getAwardTitle(benefit)} onUpdateBenefit={onUpdateBenefit}
+          caption={`${getBenefitScheduleLabel(benefit)} · Expired ${formatSavedDate(benefit.expirationDate)}`} />)}
+      </Disclosure>}
       </CardOverview>
     </div>
   );
