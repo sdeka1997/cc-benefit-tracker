@@ -24,8 +24,9 @@ March has a different clock than one you opened in September.
 
 ## Built with
 
-React + TypeScript + Vite · Firebase Auth (Google) · Firestore · deployed to GitHub Pages via
-Actions
+React + TypeScript + Vite · Firebase Auth (Google) · Firestore · Vercel hosting
+
+See [Vercel setup and cutover](docs/local-preview-auth.md#vercel-setup-and-cutover) for deployment and sign-in setup.
 
 Signing in with Google persists your cards to Firestore and keeps them live across devices via
 snapshot listeners. The device keeps a copy of each pending upload so that an undo during
@@ -48,7 +49,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173/cc-benefit-tracker/#transfers` for the transfer explorer.
+Open `http://localhost:5173/#transfers` for the transfer explorer.
 `npm test` runs the transfer calculation and data checks (Node 22.18+).
 
 Transfer research, evidence, and design notes are in [docs/transfer-partners-research.md](docs/transfer-partners-research.md).
