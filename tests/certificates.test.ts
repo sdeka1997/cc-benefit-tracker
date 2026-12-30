@@ -155,6 +155,20 @@ test('audit - correcting the account anniversary must not offer the same renewal
   assert.equal(getTrackedBenefits(revised).filter(b=>b.annualCardBenefit).length,1);
 });
 
+test('a pending renewal cannot claim a future year or a superseded anniversary date', async t => {
+  const { applyBenefitUpdates } = await import('../src/utils/benefitUpdates.ts');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 30, 12) });
+  const card = boundless();
+  card.details = { openedOn: '2024-08-20', anniversaryOn: '2024-08-21', rewardProgram: '', earningRates: [], notes: '' };
+  const annual = card.benefits.find(b => b.startsAfterFirstAnniversary)!;
+  const confirm = (annualAwardPeriodStart: string) => applyBenefitUpdates(card, [{
+    benefitId: annual.id, updates: { annualAwardPeriodStart, expirationDate: '2028-08-22', isExpirationSet: true },
+  }]);
+  assert.throws(() => confirm('2027-08-21'), /award year/);
+  assert.throws(() => confirm('2026-08-20'), /award year/);
+  assert.doesNotThrow(() => confirm('2026-08-21'));
+});
+
 test('audit - leap-day renewal returns to February 29 in a leap year', () => {
   const p = annualAwardPeriod('2024-02-29', new Date(2028, 2, 2))!;
   assert.deepEqual([p.start.getMonth()+1,p.start.getDate()],[2,29]);

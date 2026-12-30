@@ -91,13 +91,16 @@ export function readDeviceCheckpoint(storage: DeviceStorage, uid: string) {
   return { cards, base: readSyncBase(storage, uid) };
 }
 
-/** A fresh hook's default is not an edit to the last acknowledged preference. */
-export function readSyncSettings(storage: DeviceStorage, uid: string): UserSettings {
+export function readSavedSettings(storage: DeviceStorage, uid: string): UserSettings | undefined {
   try {
     const saved = JSON.parse(storage.getItem(syncSettingsKey(uid)) || 'null');
     if (typeof saved?.showGlobalExpiryDate === 'boolean') return saved;
   } catch { /* Recover a known setting from the previous baseline, if available. */ }
-  return readSyncBase(storage, uid)?.settings ?? DEFAULT_SYNC_SETTINGS;
+}
+
+/** A fresh hook's default is not an edit to the last acknowledged preference. */
+export function readSyncSettings(storage: DeviceStorage, uid: string): UserSettings {
+  return readSavedSettings(storage, uid) ?? readSyncBase(storage, uid)?.settings ?? DEFAULT_SYNC_SETTINGS;
 }
 
 export function parseCloudState(data?: Partial<UserData>, previous?: SyncState | null): SyncState {

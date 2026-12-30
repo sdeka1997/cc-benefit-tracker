@@ -4,7 +4,7 @@ import type { User } from 'firebase/auth';
 import { firebaseSyncTransport } from '../utils/cloudSyncTransport';
 import type { CloudSyncTransport } from '../utils/cloudSyncTransport';
 import {
-  DEFAULT_SYNC_SETTINGS, SYNC_OWNER_KEY, syncSettingsKey, readDeviceCheckpoint, readSyncSettings,
+  DEFAULT_SYNC_SETTINGS, SYNC_OWNER_KEY, syncSettingsKey, readDeviceCheckpoint, readSavedSettings, readSyncSettings,
   recoverCheckpoint, parseCloudState, persistSyncCheckpoint, watchCheckpoint, preservePendingWallet, readPendingWallet,
   stageUpload, readUpload,
 } from '../utils/syncPersistence';
@@ -152,6 +152,11 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
             if (ownedWithoutBase && cardsDiffer) {
               throw new SyncConflictError(['wallet.cards'],
                 'Sync paused. The device and cloud copies differ, and the last synced version is unavailable. Download this device’s copy before using the cloud copy, which will replace the records shown here.');
+            }
+            const savedSettings = ownedWithoutBase && !settingsEdited.current && readSavedSettings(localStorage, uid);
+            if (savedSettings && canonicalJson(savedSettings) !== canonicalJson(remote.settings)) {
+              throw new SyncConflictError(['wallet.settings'],
+                'Sync paused. This device and the cloud have different display settings and the last synced version is unavailable. Using the cloud copy will replace the settings on this device.');
             }
             if (latest.current.cards.length && cardsDiffer) {
               const savedAt = backup(deviceOwner.current, { unscopedDeviceCopy: latest.current });

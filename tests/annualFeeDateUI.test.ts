@@ -880,6 +880,34 @@ test('switching from a scheduled Bilt refresh to legacy removes the hidden date 
 });
 
 for (const product of ['atmos-summit', 'chase-bonvoy-boundless']) {
+  test(`${product} keeps the original award year when confirmation spans an anniversary`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2027-08-19T23:58:00') });
+    const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === product)!, 1)[0];
+    card.details = { openedOn: '2025-08-20', rewardProgram: '', earningRates: [], notes: '' };
+    browser.localStorage.clear();
+    browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([card]));
+    const container = browser.document.createElement('div');
+    browser.document.body.append(container);
+    const root = createRoot(container as unknown as HTMLDivElement);
+    const render = () => act(async () => root.render(createElement(BenefitDashboard, { mode: 'card' })));
+    try {
+      await render();
+      await click(button(container, 'Add expiration date'));
+      await fillControl(container.querySelector('.benefit-item input[type="date"]'), '2027-08-21');
+      t.mock.timers.tick(240000);
+      await render();
+      await click(container.querySelector('button[title="Save Expiration Date"]'));
+      const saved = () => normalizeCard(JSON.parse(browser.localStorage.getItem('cc-benefit-tracker:cards')!)[0]);
+      const years = () => saved().benefits.filter(b => b.awardSource === 'annual').map(b => b.annualAwardPeriodStart).sort();
+      assert.deepEqual(years(), ['2026-08-20']);
+      await click(button(container, 'Add expiration date'));
+      await fillControl(container.querySelector('.benefit-item input[type="date"]'), '2028-08-21');
+      await click(container.querySelector('button[title="Save Expiration Date"]'));
+      assert.deepEqual(years(), ['2026-08-20', '2027-08-20']);
+      assert.ok(!container.textContent?.includes('Add expiration date'));
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  });
+
   test(`${product} allows correction of an expired renewal without counting it twice`, async t => {
     t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 30, 12) });
     const { applyBenefitUpdates } = await import('../src/utils/benefitUpdates.ts');

@@ -826,6 +826,44 @@ for (const failure of ['missing', 'malformed']) {
   });
 }
 
+test('a missing baseline cannot silently replace a saved offline preference', async () => {
+  const base = state(true);
+  seed(base);
+  const cloud = fakeCloud(base);
+  const close = await mount(cloud.transport);
+  try {
+    await act(async () => cloud.emit(true));
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+  } finally { await close(); }
+  storage.removeItem(syncBaseKey(uid));
+  const closeReload = await mount(cloud.transport);
+  try {
+    await settle();
+    assert.equal(api.sync.settings.showGlobalExpiryDate, false);
+    assert.deepEqual(api.sync.conflict?.paths, ['wallet.settings']);
+    assert.equal(api.sync.syncStatus, 'error');
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, true);
+    await act(async () => api.sync.useCloudCopy());
+    assert.equal(api.sync.settings.showGlobalExpiryDate, true);
+    assert.equal(api.sync.syncStatus, 'synced');
+    assert.equal(cloud.transactions, 0);
+  } finally { await closeReload(); }
+});
+
+test('without a saved preference or baseline, the default cannot override the cloud preference', async () => {
+  const base = state(true);
+  seed(base);
+  storage.removeItem(syncBaseKey(uid));
+  const cloud = fakeCloud(base);
+  const close = await mount(cloud.transport);
+  try {
+    await settle();
+    assert.equal(api.sync.settings.showGlobalExpiryDate, true);
+    assert.equal(api.sync.syncStatus, 'synced');
+    assert.equal(cloud.transactions, 0);
+  } finally { await close(); }
+});
+
 test('matching owned cards reestablish a missing baseline without an upload', async () => {
   const base = auditWallet(true);
   seed(base);

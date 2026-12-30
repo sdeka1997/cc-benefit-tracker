@@ -29,12 +29,18 @@ export function applyBenefitUpdates(raw: CreditCard, changes: BenefitUpdate[]): 
       const issued = savedDate(next.issueDate) ?? savedDate(next.annualAwardPeriodStart);
       if (!expiry || (issued && expiry < issued)) throw new Error('Use a valid expiration on or after issuance.');
       if (benefit.annualCardBenefit && !benefit.requiresIssuance && updates.isExpirationSet) {
-        const period = annualAwardPeriod(card.details?.openedOn, new Date(), card.details?.anniversaryOn);
+        const now = new Date();
+        const requestedStart = updates.annualAwardPeriodStart;
+        const period = annualAwardPeriod(card.details?.openedOn, savedDate(requestedStart) ?? now, card.details?.anniversaryOn);
         if (!period?.eligible) throw new Error('Confirm the opening date and first anniversary before adding the annual award.');
+        const start = format(period.start, 'yyyy-MM-dd');
+        if (period.start > now || (requestedStart !== undefined && requestedStart !== start)) {
+          throw new Error('The award year no longer matches the account anniversary. Reopen the expiration editor.');
+        }
         if (expiry < period.start) throw new Error('This expiration is before the anniversary year being confirmed. Add an older issued certificate separately.');
         if (hasAnnualAward(card, benefit, period.start)) throw new Error('This renewal is already recorded.');
         next.awardSource = 'annual';
-        next.annualAwardPeriodStart = format(period.start, 'yyyy-MM-dd');
+        next.annualAwardPeriodStart = start;
       }
     }
     if (updates.usages || updates.expirationDate) validateUsageChanges(card, benefit, next);
