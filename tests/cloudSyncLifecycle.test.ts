@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Window } from 'happy-dom';
+import { createElement, act, useCallback, useLayoutEffect } from 'react';
+import type { User } from 'firebase/auth';
+import type { CreditCard } from '../src/types/index.ts';
+import type { CloudSyncSnapshot, CloudSyncTransport } from '../src/utils/cloudSyncTransport.ts';
+import type { SyncState } from '../src/utils/syncMerge.ts';
+import { SYNC_OWNER_KEY, syncBaseKey, syncSettingsKey } from '../src/utils/syncPersistence.ts';
+
+const browser = new Window({ url: 'http://localhost:5173/' });
+let failingStorageKey = '';
+const storage = {
+  getItem: (key: string) => browser.localStorage.getItem(key),
+  removeItem: (key: string) => browser.localStorage.removeItem(key),
+  setItem: (key: string, value: string) => {
+    if (key === failingStorageKey) throw new Error('Storage quota exceeded');
+    browser.localStorage.setItem(key, value);
+  },
+};
+Object.assign(globalThis, { window: browser, document: browser.document, HTMLElement: browser.HTMLElement, localStorage: storage, IS_REACT_ACT_ENVIRONMENT: true });
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: browser.navigator });
+const { createRoot } = await import('react-dom/client');
+const { useCreditCards } = await import('../src/hooks/useCreditCards.ts');
+const { useCloudSync } = await import('../src/hooks/useCloudSync.ts');
+const uid = 'test-user';
+const cardsKey = 'cc-benefit-tracker:cards';
+const clone = <T,>(value: T): T => structuredClone(value);
+const card = (id = 'account'): CreditCard => ({ id, name: id, issuer: 'Other', annualFeeDate: '', annualFeeAmount: 0, benefits: [] });
+const state = (showGlobalExpiryDate = true): SyncState => ({ cards: [card()], settings: { showGlobalExpiryDate } });
+function seed(base: SyncState, settings?: SyncState['settings']) {
+  browser.localStorage.clear(); failingStorageKey = '';
+  storage.setItem(cardsKey, JSON.stringify(base.cards));
+  storage.setItem(SYNC_OWNER_KEY, uid);
+  storage.setItem(syncBaseKey(uid), JSON.stringify(base));
+  if (settings) storage.setItem(syncSettingsKey(uid), JSON.stringify(settings));
+}
+
+function fakeCloud(initial: SyncState, acknowledgments = false) {
+  let remote = clone(initial);
+  let listener: ((snapshot: CloudSyncSnapshot) => void) | undefined;
+  let transactions = 0;
+  let release: (() => void) | undefined;
+  let waiting: Promise<void> | undefined;
+  const emit = (fromCache = false) => listener?.({ data: clone(remote), fromCache, hasPendingWrites: false });
+  const transport: CloudSyncTransport = {
+    observeAuth: observe => { observe({ uid } as User); return () => {}; },
+    observeWallet: (_uid, observe) => { listener = observe; queueMicrotask(() => { if (listener === observe) emit(); }); return () => { if (listener === observe) listener = undefined; }; },
+    transact: async (_uid, update) => {
+      transactions++;
+      if (waiting) await waiting;
+      remote = clone(update(clone(remote)));
+      if (acknowledgments) emit();
+      return clone(remote);
+    },
+    login: async () => {}, logout: async () => {},
+  };
+  return {
+    transport, emit,
+    get remote() { return remote; },
+    get transactions() { return transactions; },
+    setRemote: (value: SyncState) => { remote = clone(value); },
+    hold: () => { waiting = new Promise<void>(resolve => { release = resolve; }); },
+    release: () => { waiting = undefined; release?.(); },
+  };
+}
+let api: { wallet: ReturnType<typeof useCreditCards>; sync: ReturnType<typeof useCloudSync> };
+let failCards = false;
+function Harness({ transport }: { transport: CloudSyncTransport }) {
+  const wallet = useCreditCards();
+  const saveCards = wallet.setStoredCards;
+  const persist = useCallback((cards: CreditCard[]) => {
+    if (failCards) throw new Error('Device wallet could not be saved');
+    saveCards(cards);
+  }, [saveCards]);
+  const sync = useCloudSync(wallet.storedCards, persist, wallet.storageError, transport);
+  useLayoutEffect(() => { api = { wallet, sync }; });
+  return null;
+}
+async function mount(transport: CloudSyncTransport) {
+  const node = browser.document.createElement('div'); browser.document.body.append(node);
+  const root = createRoot(node as unknown as HTMLDivElement);
+  await act(async () => root.render(createElement(Harness, { transport })));
+  return async () => { await act(async () => root.unmount()); node.remove(); failCards = false; failingStorageKey = ''; };
+}
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 700)); });
+
+test('reload restores a true cloud preference from the old baseline instead of writing the default false', async () => {
+  const base = state(true); seed(base);
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  try {
+    assert.equal(api.sync.settings.showGlobalExpiryDate, true);
+    await settle();
+    assert.equal(cloud.transactions, 0);
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, true);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await unmount(); }
+});
+
+test('an intentional false preference survives an offline reload and later reaches the cloud', async () => {
+  const base = state(true); seed(base);
+  const cloud = fakeCloud(base);
+  let unmount = await mount(cloud.transport);
+  try {
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    assert.equal(JSON.parse(storage.getItem(syncSettingsKey(uid))!).showGlobalExpiryDate, false);
+  } finally { await unmount(); }
+  unmount = await mount(cloud.transport);
+  try {
+    assert.equal(api.sync.settings.showGlobalExpiryDate, false);
+    await settle();
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, false);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await unmount(); }
+});
+
+test('failed local card persistence leaves the old baseline intact and reload cannot delete a remote addition', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base);
+  let unmount = await mount(cloud.transport);
+  const newer = { ...clone(base), cards: [...base.cards, card('remote-addition')] };
+  try {
+    failCards = true;
+    await act(async () => { cloud.setRemote(newer); cloud.emit(); });
+    assert.equal(api.sync.syncStatus, 'error');
+    assert.match(api.sync.syncError, /could not be saved/);
+    assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), base);
+    assert.deepEqual(JSON.parse(storage.getItem(cardsKey)!), base.cards);
+    await act(async () => api.wallet.setStoredCards(cards => cards.map(item => ({ ...item, name: 'Local edit after failure' }))));
+    await settle(); assert.equal(cloud.transactions, 0);
+  } finally { await unmount(); }
+  unmount = await mount(cloud.transport);
+  try {
+    assert.equal(api.wallet.storedCards.some(item => item.id === 'remote-addition'), true);
+    await settle();
+    assert.equal(cloud.remote.cards.some(item => item.id === 'remote-addition'), true);
+  } finally { await unmount(); }
+});
+
+test('a baseline-cache failure keeps the adopted device copy and pauses uploads until a successful retry', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  const newer = { ...state(false), cards: [...base.cards, card('remote-addition')] };
+  try {
+    failingStorageKey = syncBaseKey(uid);
+    await act(async () => { cloud.setRemote(newer); cloud.emit(); });
+    assert.deepEqual(JSON.parse(storage.getItem(cardsKey)!), newer.cards);
+    assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), base);
+    assert.equal(api.sync.syncStatus, 'error');
+    await settle(); assert.equal(cloud.transactions, 0);
+    failingStorageKey = '';
+    await act(async () => api.sync.retrySync());
+    assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), newer);
+    assert.equal(api.sync.syncStatus, 'synced');
+    assert.equal(api.sync.settings.showGlobalExpiryDate, false);
+  } finally { await unmount(); }
+});
+
+test('transaction acknowledgment persists concurrent remote records before advancing the baseline', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  try {
+    cloud.setRemote({ ...clone(base), cards: [...base.cards, card('concurrent-remote')] });
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'Local nickname', rewardProgram: '', earningRates: [], notes: '' }));
+    await settle();
+    const saved = JSON.parse(storage.getItem(cardsKey)!) as CreditCard[];
+    assert.equal(saved.some(item => item.id === 'concurrent-remote'), true);
+    assert.equal(saved[0].details?.nickname, 'Local nickname');
+    assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), cloud.remote);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await unmount(); }
+});
+
+test('edits made during an in-flight save remain pending after a transaction acknowledgment', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  try {
+    cloud.hold();
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'First', rewardProgram: '', earningRates: [], notes: '' }));
+    await settle(); assert.equal(cloud.transactions, 1);
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'Second', rewardProgram: '', earningRates: [], notes: '' }));
+    await act(async () => cloud.release());
+    assert.equal(api.wallet.storedCards[0].details?.nickname, 'Second');
+    await settle();
+    assert.equal(cloud.remote.cards[0].details?.nickname, 'Second');
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { cloud.release(); await unmount(); }
+});
+
+test('a server snapshot acknowledging the transaction does not erase subsequent local edits', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base, true), unmount = await mount(cloud.transport);
+  try {
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    await settle();
+    assert.equal(api.sync.settings.showGlobalExpiryDate, false);
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, false);
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await unmount(); }
+});
+
+test('resolving a conflict cannot advance the baseline when saving the selected cloud copy fails', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  try {
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'Mine', rewardProgram: '', earningRates: [], notes: '' }));
+    const theirs = clone(api.wallet.storedCards[0]); theirs.details!.nickname = 'Theirs';
+    await act(async () => { cloud.setRemote({ ...base, cards: [theirs] }); cloud.emit(); });
+    assert(api.sync.conflict);
+    failCards = true;
+    await act(async () => api.sync.useCloudCopy());
+    assert.equal(api.sync.syncStatus, 'error');
+    assert(api.sync.conflict);
+    assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), base);
+    assert.equal(api.wallet.storedCards[0].details?.nickname, 'Mine');
+  } finally { await unmount(); }
+});
+
+test('failed transaction acknowledgment preserves the old baseline and retries without deleting remote records', async () => {
+  const base = state(); seed(base);
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  try {
+    cloud.setRemote({ ...clone(base), cards: [...base.cards, card('remote-addition')] });
+    failCards = true;
+    await act(async () => api.wallet.updateCardDetails('account', { nickname: 'Local', rewardProgram: '', earningRates: [], notes: '' }));
+    await settle();
+    assert.equal(cloud.transactions, 1);
+    assert.equal(api.sync.syncStatus, 'error');
+    assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), base);
+    assert.equal(api.wallet.storedCards.some(item => item.id === 'remote-addition'), false);
+    assert.equal(cloud.remote.cards.some(item => item.id === 'remote-addition'), true);
+    failCards = false;
+    await act(async () => api.sync.retrySync());
+    assert.equal(api.wallet.storedCards.some(item => item.id === 'remote-addition'), true);
+    assert.equal(api.wallet.storedCards[0].details?.nickname, 'Local');
+    assert.equal(api.sync.syncStatus, 'synced');
+  } finally { await unmount(); }
+});
+
+test('a failed account switch does not relabel another account’s wallet as belonging to the incoming user', async () => {
+  const base = state(); seed(base);
+  storage.setItem(SYNC_OWNER_KEY, 'other-user');
+  const cloud = fakeCloud({ ...state(false), cards: [card('incoming-account')] });
+  failCards = true;
+  const unmount = await mount(cloud.transport);
+  try {
+    assert.equal(api.sync.syncStatus, 'error');
+    assert.equal(storage.getItem(SYNC_OWNER_KEY), null);
+    assert.deepEqual(JSON.parse(storage.getItem(cardsKey)!), base.cards);
+    await settle(); assert.equal(cloud.transactions, 0);
+  } finally { await unmount(); }
+});
+
+test('a preference-storage failure reports an error without changing the visible or cloud setting', async () => {
+  const base = state(true); seed(base);
+  const cloud = fakeCloud(base), unmount = await mount(cloud.transport);
+  try {
+    failingStorageKey = syncSettingsKey(uid);
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    assert.equal(api.sync.settings.showGlobalExpiryDate, true);
+    assert.equal(api.sync.syncStatus, 'error');
+    assert.match(api.sync.syncError, /quota/);
+    await settle(); assert.equal(cloud.transactions, 0);
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, true);
+  } finally { await unmount(); }
+});
