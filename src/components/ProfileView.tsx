@@ -14,7 +14,7 @@ import { annualAwardPeriod } from '../utils/annualAward';
 import { getCardDetails } from '../data/cardDetails';
 import { getTrackedBenefits, getManagedBenefits } from '../utils/cardStatus';
 import { benefitDateNeeded, annualCertificateExpirationNeeded } from '../utils/benefitRules';
-import { isBiltCash, trackedPerkCount } from '../utils/cashBalances';
+import { cashSummary, isBiltCash, trackedPerkCount } from '../utils/cashBalances';
 
 interface CardManagementItemProps {
   card: CreditCard;
@@ -38,7 +38,9 @@ const CardManagementItem: React.FC<CardManagementItemProps> = ({
   const [error, setError] = useState('');
   const updateBenefit: BenefitUpdateHandler = (...args) => { try { onUpdateBenefit(...args); setError(''); } catch (failure) { setError((failure as Error).message); } };
   const isClosed = !!card.closedDate;
-  const listedBenefits = getManagedBenefits(card).filter(benefit => !isBiltCash(benefit));
+  const managed = getManagedBenefits(card);
+  const listedBenefits = managed.filter(benefit => !isBiltCash(benefit));
+  const remainingCash = isClosed ? cashSummary(managed.filter(isBiltCash)).remaining : 0;
   const awardPeriod = annualAwardPeriod(card.details?.openedOn, new Date(), card.details?.anniversaryOn);
   const certificates = card.benefits.filter(b => b.startsAfterFirstAnniversary);
   const certificateTypes = getCardReference(card)?.manualAwardTypes ?? [];
@@ -47,16 +49,13 @@ const CardManagementItem: React.FC<CardManagementItemProps> = ({
     <div className="card wallet-card" style={{ opacity: isClosed ? 0.75 : 1 }}>
       <CardOverview card={card} onSave={onUpdateCardDetails} accountActions={<CardActions card={card} onClose={onCloseCard} onReopen={onReopenCard} onDelete={onDeleteCard} />}>
       {error && <p className="wallet-form-error" role="alert">{error}</p>}
-      {(listedBenefits.length > 0 || certificates.length === 0) && <div className="wallet-tracked-perks">
+      {remainingCash > 0 && <p className="wallet-muted">{formatBenefitValue(remainingCash)} in Bilt Cash remains on this closed card.</p>}
+      {isClosed && !listedBenefits.length && !remainingCash && <p className="wallet-muted">No active perks. Your history is still saved.</p>}
+      {(listedBenefits.length > 0 || (!isClosed && certificates.length === 0)) && <div className="wallet-tracked-perks">
         <h4 style={{ fontSize: '0.9rem', marginBottom: '0.5rem', color: 'var(--text-muted)' }}>
           {isClosed ? 'Still active' : 'Tracked perks'} ({trackedPerkCount(listedBenefits)})
         </h4>
-        {!isClosed && listedBenefits.length === 0 && certificates.length === 0 && <p className="wallet-muted">No recurring credits, passes, or certificates to track.</p>}
-        {isClosed && listedBenefits.length === 0 && (
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0 }}>
-            Nothing left on this card. You can delete it.
-          </p>
-        )}
+        {!listedBenefits.length && <p className="wallet-muted">No recurring credits, passes, or certificates to track.</p>}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
           {listedBenefits.map(b => (
             <button 

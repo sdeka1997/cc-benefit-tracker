@@ -11,7 +11,7 @@ import { useCreditCards } from './hooks/useCreditCards';
 import { useCloudSync } from './hooks/useCloudSync';
 import { calculateDashboardStats } from './utils/statsUtils';
 import { groupBenefitsByExpiry, groupBenefitsByCategory, groupBenefitsByCard, groupAnnualFeesByExpiry } from './utils/groupingUtils';
-import { TABS, EXPIRY_ORDER } from './constants';
+import { TABS, EXPIRY_GROUPS, EXPIRY_ORDER } from './constants';
 import type { TabType } from './constants';
 import { useCurrentDay } from './hooks/useCurrentDay';
 import type { CloudSyncTransport } from './utils/cloudSyncTransport';
@@ -169,7 +169,7 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
         showGlobalExpiryDate={settings.showGlobalExpiryDate}
         onToggleExpiry={toggleExpiryDisplay}
         hideCardLabel={false}
-        annualFees={activeTab === TABS.EXPIRING && groupKey !== 'Fully Used' ? annualFeeGroups[groupKey] : undefined}
+        annualFees={activeTab === TABS.EXPIRING && groupKey !== EXPIRY_GROUPS.FULLY_USED ? annualFeeGroups[groupKey] : undefined}
         onAddUsage={addUsage}
         onDeleteUsage={deleteUsage}
         onUpdateBenefit={updateBenefit}

@@ -727,3 +727,58 @@ test('a certificate date editor cannot overwrite a new expiration received durin
     assert.match(container.querySelector('[role="alert"]')!.textContent, /changed/);
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
+
+test('closed card details preserve the cash reminder without suggesting deletion', async () => {
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1)[0];
+  card.benefits.push(...createWelcomeCertificates({
+    quantity: 1, type: 'bilt_cash', issueDate: '2025-01-03', expirationDate: '2090-06-30', amount: 123.45,
+  }));
+  card.closedDate = '2025-02-01';
+  browser.localStorage.clear();
+  browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([card]));
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  try {
+    await act(async () => root.render(createElement(Wallet)));
+    await fillControl(container.querySelector('select'), 'closed');
+    await click(button(container, 'View details'));
+    assert.match(container.textContent, /\$123\.45 in Bilt Cash/);
+    assert.doesNotMatch(container.textContent, /You can delete it|No active perks/);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('the Travel nickname keeps non-travel benefits in the account view', async () => {
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'citi-strata-elite')!, 1)[0];
+  card.details = { nickname: 'Travel', notes: '', rewardProgram: '', earningRates: [] };
+  browser.localStorage.clear();
+  browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([card]));
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  try {
+    await act(async () => root.render(createElement(BenefitDashboard, { mode: 'card' })));
+    assert.match(container.textContent, /Splurge Credit/);
+    assert.match(container.textContent, /Hotel Credit/);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('the transfer announcement follows the catalog and disappears on the effective date', async () => {
+  const { TransferPartners } = await import('../src/components/TransferPartners.tsx');
+  const { TRANSFER_PARTNERS } = await import('../src/data/transferPartners.ts');
+  const partner = TRANSFER_PARTNERS.find(p => p.id === 'hyatt')!;
+  const change = partner.routes.find(r => r.program === 'bilt')!.changes![0];
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  const render = (today: string) => act(async () => root.render(createElement(TransferPartners, { cards: [], signedIn: false, today })));
+  try {
+    await render('2026-12-31');
+    const banner = container.querySelector('.transfer-change-banner')!;
+    assert(banner.textContent.includes(change.description));
+    await click(button(banner, 'See change'));
+    assert.equal(container.querySelector('#transfer-detail-title')?.textContent, partner.name);
+    await render(change.date);
+    assert(!container.querySelector('.transfer-change-banner')?.textContent.includes(change.description));
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

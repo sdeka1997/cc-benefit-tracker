@@ -60,6 +60,6 @@ export const EXPIRY_ORDER = [
 ];
 
 
-export const TRAVEL_CATEGORIES = ['Air Travel', 'Lodging', 'Travel Credit'] as const;
+export const TRAVEL_CATEGORIES = ['Air Travel', 'Lodging', 'Travel Credit', 'Travel'] as const;
 
 export const ENTRY_LIMITS = { cardCopies: 20, certificates: 20 } as const;

@@ -48,7 +48,7 @@ Scope: application entry/routing, wallet management, benefit/certificate/cash ac
 
 ## Verification
 
-- **163 regression tests** cover existing functionality plus monetary/unit separation, invalid/future history, hidden-benefit totals, unknown-deadline sorting, fee-date/DST behavior, period rollover, malformed-date display, explicit grouping, stale picker additions, invalid account edits, midnight refresh, account isolation, sign-in errors, and duplicate-ID record preservation.
+- **The initial 163 regression tests** cover existing functionality plus monetary/unit separation, invalid/future history, hidden-benefit totals, unknown-deadline sorting, fee-date/DST behavior, period rollover, malformed-date display, explicit grouping, stale picker additions, invalid account edits, midnight refresh, account isolation, sign-in errors, and duplicate-ID record preservation.
 - Production build, source lint, and whitespace checks pass locally.
 - Isolated real-browser smoke flows pass at desktop (1200 px) and mobile (600 px): independent tile expansion, wallet display, modal details, legacy rates, saved nickname edits, atomic catalog additions, and transfer rendering. These use fixture data and a controlled transport, with no production wallet writes.
 - PR CI checks perform a fresh Linux/Node 22 install and run the same test/lint/build commands.
@@ -56,3 +56,18 @@ Scope: application entry/routing, wallet management, benefit/certificate/cash ac
 ## Remaining limits
 
 A code audit cannot prove the absence of every bug. Live two-browser disconnect/reconnect behavior against Firebase, deployed Firebase security rules, and real provider outages have not been exercised end to end. Sync lifecycle/failure behavior is covered with the real React hooks and local persistence through a controlled Firebase transport. The production build still reports a bundle-size advisory; route-level code splitting is a separate performance improvement, not a known correctness blocker.
+
+## Follow-up review of the application
+
+The review starting at `ae437b1` traced imports from the application entry point through all 68 TypeScript and TSX modules. It checked style references in four stylesheets, reviewed the main user flows and persistence boundaries, and inspected build and deployment configuration. This was a risk-based review with automated checks across the source tree. Manual inspection focused on behavior that can change account data, recorded usage, displayed balances or transfer calculations.
+
+| Reproduced or observed | Change |
+| --- | --- |
+| A closed Bilt card with $123.45 of synthetic cash prompted the user to delete the card. | Show the remaining balance on closed cards and remove the deletion suggestion. Keep redemption controls in the tracker. |
+| An account nicknamed Travel lost its shopping credit in By Card while the total still included it. | Use the group key for category and expiry behavior. Keep personal labels for display. |
+| The transfer announcement repeated a specific date and conversion while its link selected a route from the catalog. | Derive the announcement and its link from the same earliest upcoming change. |
+| Retired editor and transfer detail selectors were still bundled. | Remove unused rules after checking both literal and dynamically composed class names. |
+
+The preceding sync review added ten tests for stale tabs, sign-out recovery, concurrent edits, account changes and malformed records. This pass adds three UI regressions and two catalog checks. The latter create two accounts for every product, reconcile all three tracker views against dashboard totals over 13 dates, and check the smallest legal transfer input against the forward calculator where the catalog gives a minimum and increment. These tests validate consistency with the saved catalog. They do not verify issuer terms or exercise live transfers.
+
+The live Firebase and bundle-size limitations above still apply. The follow-up used synthetic data, a controlled cloud transport and a DOM test environment. It did not repeat the earlier browser smoke run.

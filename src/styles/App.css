@@ -55,13 +55,6 @@ header {
   transition: box-shadow 0.3s ease, border-color 0.3s ease;
 }
 
-.card.needs-info {
-  border-color: var(--warning);
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.4);
-  position: relative;
-  z-index: 1;
-}
-
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
@@ -129,16 +122,6 @@ header {
   border-radius: var(--radius);
   width: 100%;
   max-width: 500px;
-}
-
-.form-group {
-  margin-bottom: 1rem;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 0.5rem;
-  font-size: 0.875rem;
 }
 
 .tabs {

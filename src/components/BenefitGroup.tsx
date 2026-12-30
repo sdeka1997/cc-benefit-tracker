@@ -1,4 +1,4 @@
-import { TRAVEL_CATEGORIES } from '../constants';
+import { EXPIRY_GROUPS, TRAVEL_CATEGORIES } from '../constants';
 import { IndependentCardGrid } from './IndependentCardGrid';
 import type { BenefitUpdateHandler } from '../utils/benefitUpdates';
 import React from 'react';
@@ -77,7 +77,7 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer' }} onClick={onToggle}>
           {isCollapsed ? <ChevronDown size={20} /> : <ChevronUp size={20} />}
           <span style={{ textTransform: 'capitalize', fontWeight: 'bold' }}>{groupName}</span>
-          {groupName !== 'Fully Used' && benefits.some(b => !b.unit || b.unit === '$') && (
+          {groupKey !== EXPIRY_GROUPS.FULLY_USED && benefits.some(b => !b.unit || b.unit === '$') && (
             <span className="badge" style={{ backgroundColor: getHeaderStatusColor(), color: 'var(--text-main)', border: 'none', fontWeight: 'bold' }}>
               ${groupRemaining.toFixed(2)} remaining
             </span>
@@ -87,7 +87,7 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
       
       {!isCollapsed && (
         <div className="benefit-group-content">
-          {groupName === 'Travel' ? <>
+          {groupKey === 'Travel' ? <>
             {TRAVEL_CATEGORIES.map(subCat => {
               const subBenefits = benefits.filter(b => b.category === subCat);
               if (!subBenefits.length) return null;

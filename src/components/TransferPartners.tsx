@@ -48,8 +48,9 @@ export function TransferPartners({ cards, signedIn, today }: Props) {
     return partner.routes.some(route => visiblePrograms.some(program => program.id === route.program)
       && (!route.addedOn || route.addedOn <= asOf));
   });
-  const futureChanges = TRANSFER_PARTNERS.flatMap(partner => partner.routes.flatMap(route => (route.changes ?? []).filter(change => change.date > asOf).map(change => ({ partner, route, change }))));
-
+  const nextChange = TRANSFER_PARTNERS.flatMap(partner => partner.routes.flatMap(route =>
+    (route.changes ?? []).filter(change => change.date > asOf).map(change => ({ partner, route, change }))
+  )).sort((a, b) => a.change.date.localeCompare(b.change.date))[0];
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -131,7 +132,11 @@ export function TransferPartners({ cards, signedIn, today }: Props) {
         </div>
       </div>
 
-      {futureChanges.length > 0 && <div className="transfer-change-banner"><CalendarDays size={19} aria-hidden="true" /><p><strong>Bilt → Hyatt changes {dateLabel('2027-01-01')}.</strong> 10,000 Bilt points will become 7,500 Hyatt points instead of 10,000.</p><button onClick={() => setSelection({ partner: futureChanges[0].partner, route: futureChanges[0].route })}>See change <ArrowRight size={14} aria-hidden="true" /></button></div>}
+      {nextChange && <div className="transfer-change-banner">
+        <CalendarDays size={19} aria-hidden="true" />
+        <p><strong>{TRANSFER_PROGRAMS.find(program => program.id === nextChange.route.program)?.name} → {nextChange.partner.name} changes {dateLabel(nextChange.change.date)}.</strong> {nextChange.change.description}</p>
+        <button onClick={() => setSelection({ partner: nextChange.partner, route: nextChange.route })}>See change <ArrowRight size={14} aria-hidden="true" /></button>
+      </div>}
       {asOf > today && <p className="transfer-preview-note">Previewing known rates for {dateLabel(asOf)}. Includes announced changes; future unannounced changes aren’t predicted. <button onClick={() => setAsOf(today < TRANSFERS_VERIFIED_ON ? TRANSFERS_VERIFIED_ON : today)}>Back to current rates</button></p>}
 
       <div className="transfer-filter-bar">

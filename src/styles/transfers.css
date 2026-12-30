@@ -127,24 +127,15 @@
 .transfer-close { display: flex; align-items: center; justify-content: center; border: 0; background: #f0f4f9; color: #64748b; width: 30px; height: 30px; border-radius: 50%; }
 .transfer-dialog h2 { color: #1e3351; font-size: 25px; font-weight: 650; line-height: 1.3; letter-spacing: -.6px; margin: 0 0 8px; }
 .transfer-detail-path { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: #8290a4; font-size: 11px; margin: 0 0 20px; }
-.transfer-detail-amount { background: #f1f6ff; border: 1px solid #dce7f8; border-radius: 8px; padding: 17px 20px; }
-.transfer-detail-amount > span { color: #245ac1; font-size: 30px; font-weight: 650; }
-.transfer-detail-amount p { margin: 4px 0; font-size: 13px; }
-.transfer-detail-amount small { display: block; color: #6d809c; font-size: 10px; }
 .transfer-detail-section { margin-top: 22px; border-top: 1px solid #edf0f5; padding-top: 18px; }
 .transfer-detail-section h3 { margin: 0 0 9px; color: #334155; font-size: 13px; font-weight: 650; }
 .transfer-detail-section p { color: #64748b; font-size: 12px; line-height: 1.65; margin: 8px 0; }
 .transfer-detail-section .transfer-inline-warning { color: #8b5d16; background: #fff7e5; padding: 8px 10px; border-radius: 5px; }
-.transfer-source-note { background: #f5f7fb; padding: 10px; border-left: 2px solid #afc2dd; }
-.transfer-timeline-item { padding: 10px 0 10px 15px; border-left: 2px solid #dce5f3; }
-.transfer-timeline-item strong { margin-left: 8px; font-size: 11px; font-weight: 600; }
-.transfer-timeline-item p > svg { display: inline; vertical-align: middle; }
 .transfer-source-list { list-style: none; padding: 0; margin: 10px 0; }
 .transfer-source-list li { border-bottom: 1px solid #edf0f5; }
 .transfer-source-list a { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #3966a4; padding: 9px 0; text-decoration: none; font-size: 11px; }
 .transfer-source-list a:hover { text-decoration: underline; }
 .transfer-source-list svg { flex-shrink: 0; }
-.transfer-detail-section .transfer-verified-date, .transfer-detail-section .transfer-detail-caution { font-size: 10px; color: #8895a7; }
 .transfer-detail-summary { display: flex; align-items: center; gap: 18px; background: #f1f5fc; border-radius: 8px; padding: 14px 16px; margin: 16px 0; }
 .transfer-detail-summary > strong { font-size: 28px; color: #245ac1; flex-shrink: 0; }
 .transfer-detail-summary p { margin: 0 0 5px; font-size: 12px; color: #334155; }
