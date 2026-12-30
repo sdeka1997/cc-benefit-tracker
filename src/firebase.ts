@@ -1,13 +1,12 @@
 import { initializeApp } from "firebase/app";
 import { 
   getAuth, 
-  signInAnonymously, 
   onAuthStateChanged, 
   GoogleAuthProvider, 
   signInWithPopup, 
   signOut 
 } from "firebase/auth";
-import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "firebase/firestore";
+import { getFirestore, doc, onSnapshot, runTransaction } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBWnLhou3UvGAcJXLG3aql_nrF9UaTY9ZU",
@@ -26,12 +25,10 @@ export const db = getFirestore(app);
 export const googleProvider = new GoogleAuthProvider();
 
 export { 
-  signInAnonymously, 
   onAuthStateChanged, 
   doc, 
-  setDoc, 
-  getDoc, 
   onSnapshot, 
+  runTransaction,
   signInWithPopup, 
   signOut 
 };

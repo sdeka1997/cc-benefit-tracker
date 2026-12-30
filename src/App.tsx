@@ -1,6 +1,7 @@
-import { useState, useMemo, useEffect } from 'react';
+import { Fragment, useState, useMemo, useEffect } from 'react';
 import { CreditCard as CardIcon, ShieldCheck, RefreshCw, LogOut } from 'lucide-react';
 import { BenefitGroup } from './components/BenefitGroup';
+import { CashEntryCards } from './components/CashEntryCards';
 import { HeaderStats } from './components/HeaderStats';
 import { NavigationTabs } from './components/NavigationTabs';
 import { ProfileView } from './components/ProfileView';
@@ -10,48 +11,35 @@ import { useCreditCards } from './hooks/useCreditCards';
 import { useCloudSync } from './hooks/useCloudSync';
 import { calculateDashboardStats } from './utils/statsUtils';
 import { groupBenefitsByExpiry, groupBenefitsByCategory, groupBenefitsByCard, groupAnnualFeesByExpiry } from './utils/groupingUtils';
-import { TABS } from './constants';
+import { TABS, EXPIRY_GROUPS, EXPIRY_ORDER } from './constants';
 import type { TabType } from './constants';
-import './styles/App.css';
+import { useCurrentDay } from './hooks/useCurrentDay';
+import type { CloudSyncTransport } from './utils/cloudSyncTransport';
 
-function App() {
-  const { 
-    cards, 
+function App({ transport }: { transport?: CloudSyncTransport } = {}) {
+  const currentDay = useCurrentDay();
+  const {
+    cards,
     storedCards,
+    storageError,
     setStoredCards,
-    deleteCard, 
+    updateCardDetails,
+    deleteCard,
     closeCard,
     reopenCard,
-    updateAnnualFeeDate, 
-    deleteAnniversary, 
-    syncCards, 
-    addUsage, 
-    deleteUsage, 
-    addBenefit,
+    addCards,
+    addUsage,
+    deleteUsage,
+    addCertificates,
     updateBenefit
   } = useCreditCards();
 
-  const { user, settings, syncStatus, loginWithGoogle, logout, updateSettings } = useCloudSync(storedCards, setStoredCards);
+  const { user, walletReady, recovery, reviewRecovery, settings, syncStatus, syncError, conflict, useCloudCopy, downloadDeviceCopy, retrySync, loginWithGoogle, logout, updateSettings } = useCloudSync(storedCards, setStoredCards, storageError, transport);
 
-  // Auto-persist normalized changes back to stored state
-  // This ensures that template updates (e.g. benefit removal/renaming) are pushed to the cloud
-  useEffect(() => {
-    if (storedCards.length > 0 && cards.length > 0) {
-      const storedJson = JSON.stringify(storedCards);
-      const normalizedJson = JSON.stringify(cards);
-      
-      if (storedJson !== normalizedJson) {
-        // Use a small delay to avoid race conditions during initial load/sync
-        const timeout = setTimeout(() => {
-          setStoredCards(cards);
-        }, 500);
-        return () => clearTimeout(timeout);
-      }
-    }
-  }, [cards, storedCards, setStoredCards]);
+  // Catalog normalization is a read model, not an automatic write to saved accounts.
 
   const [isModalOpen, setIsModalOpen] = useState(false);
-  
+
   // Initialize tab from hash if present
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     const hash = window.location.hash.replace('#', '') as TabType;
@@ -82,19 +70,19 @@ function App() {
     updateSettings({ showGlobalExpiryDate: !settings.showGlobalExpiryDate });
   };
 
-  const stats = useMemo(() => calculateDashboardStats(cards), [cards]);
+  const stats = useMemo(() => calculateDashboardStats(cards, new Date(`${currentDay}T12:00:00`)), [cards, currentDay]);
 
   const groupedBenefits = useMemo(() => {
-    if (activeTab === TABS.EXPIRING) return groupBenefitsByExpiry(cards);
-    if (activeTab === TABS.CATEGORY) return groupBenefitsByCategory(cards);
-    if (activeTab === TABS.CARDS) return groupBenefitsByCard(cards);
+    if (activeTab === TABS.EXPIRING) return groupBenefitsByExpiry(cards, new Date(`${currentDay}T12:00:00`));
+    if (activeTab === TABS.CATEGORY) return groupBenefitsByCategory(cards, new Date(`${currentDay}T12:00:00`));
+    if (activeTab === TABS.CARDS) return groupBenefitsByCard(cards, new Date(`${currentDay}T12:00:00`));
     return {};
-  }, [activeTab, cards]);
+  }, [activeTab, cards, currentDay]);
 
   const annualFeeGroups = useMemo(() => {
-    if (activeTab === TABS.EXPIRING) return groupAnnualFeesByExpiry(cards);
+    if (activeTab === TABS.EXPIRING) return groupAnnualFeesByExpiry(cards, new Date(`${currentDay}T12:00:00`));
     return {};
-  }, [activeTab, cards]);
+  }, [activeTab, cards, currentDay]);
 
   if (!user && syncStatus !== 'loading' && activeTab !== TABS.TRANSFERS) {
     return (
@@ -102,7 +90,7 @@ function App() {
         <CardIcon size={64} color="var(--primary)" style={{ marginBottom: '1.5rem' }} />
         <h1 style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>Benefit Tracker</h1>
         <p style={{ color: 'var(--text-muted)', maxWidth: '400px', marginBottom: '2.5rem', lineHeight: '1.6' }}>
-          Monitor your credit card credits and never let a benefit go to waste. 
+          Monitor your credit card credits and never let a benefit go to waste.
           Sign in to securely back up your data and sync across all devices.
         </p>
         <button className="btn btn-primary" onClick={loginWithGoogle} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 24px', fontSize: '1.1rem' }}>
@@ -117,6 +105,7 @@ function App() {
         <button className="btn btn-outline" style={{ marginTop: '1rem' }} onClick={() => setActiveTab(TABS.TRANSFERS)}>
           Explore transfer partners
         </button>
+        {syncError && <p className="wallet-form-error" role="alert">{syncError}</p>}
         <div style={{ marginTop: '2rem', fontSize: '0.75rem', color: 'var(--text-muted)', opacity: 0.5 }}>
           v1.0
         </div>
@@ -135,18 +124,18 @@ function App() {
 
   const renderContent = () => {
     if (activeTab === TABS.TRANSFERS) {
-      return <TransferPartners cards={user ? cards : []} signedIn={Boolean(user)} />;
+      return <TransferPartners cards={user && walletReady ? cards : []} signedIn={Boolean(user && walletReady)} today={currentDay} />;
     }
+    if (!walletReady) return <p role="status" className="wallet-muted">{syncError ? 'Your wallet could not be loaded. Retry syncing to continue.' : 'Loading your wallet…'}</p>;
     if (activeTab === TABS.PROFILE) {
       return (
-        <ProfileView 
+        <ProfileView
           cards={cards}
+          onUpdateCardDetails={updateCardDetails}
           onDeleteCard={deleteCard}
           onCloseCard={closeCard}
           onReopenCard={reopenCard}
-          onUpdateAnnualFeeDate={updateAnnualFeeDate}
-          onDeleteAnniversary={deleteAnniversary}
-          onAddBenefit={addBenefit}
+          onAddCertificates={addCertificates}
           onUpdateBenefit={updateBenefit}
           setIsModalOpen={setIsModalOpen}
         />
@@ -165,12 +154,11 @@ function App() {
     const allGroupKeys = activeTab === TABS.EXPIRING
       ? [...new Set([...Object.keys(groupedBenefits), ...Object.keys(annualFeeGroups)])]
           .sort((a, b) => {
-            const order = ['Expiring within 7 days', 'Expiring within 30 days', 'Expiring within 90 days', 'Later', 'Fully Used'];
-            return order.indexOf(a) - order.indexOf(b);
+            return EXPIRY_ORDER.findIndex(group => group === a) - EXPIRY_ORDER.findIndex(group => group === b);
           })
       : Object.keys(groupedBenefits);
 
-    return allGroupKeys.map(groupKey => (
+    return <>{activeTab !== TABS.EXPIRING && <CashEntryCards cards={cards} onAddCertificates={addCertificates} onUpdateBenefit={updateBenefit} />}{allGroupKeys.map(groupKey => (
       <BenefitGroup
         key={groupKey}
         groupKey={groupKey}
@@ -180,17 +168,17 @@ function App() {
         isByExpiry={activeTab === TABS.EXPIRING}
         showGlobalExpiryDate={settings.showGlobalExpiryDate}
         onToggleExpiry={toggleExpiryDisplay}
-        hideCardLabel={false}
-        annualFees={activeTab === TABS.EXPIRING && groupKey !== 'Fully Used' ? annualFeeGroups[groupKey] : undefined}
+        annualFees={activeTab === TABS.EXPIRING && groupKey !== EXPIRY_GROUPS.FULLY_USED ? annualFeeGroups[groupKey] : undefined}
         onAddUsage={addUsage}
         onDeleteUsage={deleteUsage}
         onUpdateBenefit={updateBenefit}
+        onAddCertificates={addCertificates}
       />
-    ));
+    ))}</>;
   };
 
   return (
-    <div className="app-container">
+    <div className="app-container" key={user?.uid}>
       <header>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
           <div>
@@ -202,10 +190,10 @@ function App() {
           {user && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                <ShieldCheck size={14} color="var(--success)" />
-                Cloud Synced
+                <ShieldCheck size={14} color={syncStatus === 'synced' ? 'var(--success)' : 'var(--text-muted)'} />
+                {syncStatus === 'synced' ? 'Cloud synced' : syncStatus === 'error' ? 'Sync needs attention' : syncStatus === 'offline' ? 'Offline · saved on this device' : 'Syncing…'}
               </div>
-              <button 
+              <button
                 onClick={logout}
                 style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.8rem', padding: '4px' }}
                 title={`Signed in as ${user.email}`}
@@ -221,21 +209,32 @@ function App() {
 
       <NavigationTabs activeTab={activeTab} setActiveTab={setActiveTab} />
 
-      {activeTab !== TABS.PROFILE && activeTab !== TABS.TRANSFERS && (
-        <HeaderStats 
+      {walletReady && activeTab !== TABS.PROFILE && activeTab !== TABS.TRANSFERS && (
+        <HeaderStats
           lifetimeSavings={stats.lifetimeSavings}
           availableToday={stats.availableToday}
           nextExpiryDays={stats.nextExpiryDays}
         />
       )}
 
-      {renderContent()}
-      
-      {isModalOpen && (
-        <AddCardModal 
-          onClose={() => setIsModalOpen(false)} 
+      {walletReady && recovery && <div className="sync-review" role="status">
+        <p>{recovery.cards.length
+          ? 'Some cards on this device differed from your cloud wallet before the upgrade. Download the earlier records for matching accounts to review missing edits.'
+          : 'An earlier wallet was saved on this device. No card IDs match this account. Sign in with the original account to check for recoverable records.'}</p>
+        <div className="wallet-editor-actions">
+          {recovery.cards.length > 0 && <button className="btn btn-outline" onClick={() => reviewRecovery(true)}>Download earlier records</button>}
+          <button className="wallet-text-button" onClick={() => reviewRecovery(false)}>Done reviewing</button>
+        </div>
+      </div>}
+      {storageError && <div className="sync-review" role="alert">{storageError}</div>}
+      {syncError && <div className="sync-review" role="alert"><p>{syncError}</p><div className="wallet-editor-actions">{walletReady && <button className="btn btn-outline" onClick={downloadDeviceCopy}>Download this device’s copy</button>}{conflict ? <button className="btn btn-outline" onClick={useCloudCopy}>Use cloud copy</button> : <button className="btn btn-outline" onClick={retrySync}>Retry sync</button>}</div></div>}
+      <Fragment key={user?.uid}>{renderContent()}</Fragment>
+
+      {isModalOpen && walletReady && (
+        <AddCardModal key={user?.uid}
+          onClose={() => setIsModalOpen(false)}
           currentCards={cards}
-          onSync={syncCards} 
+          onAdd={addCards}
         />
       )}
     </div>

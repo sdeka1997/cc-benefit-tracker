@@ -1,3 +1,5 @@
+@import './cardGrid.css';
+
 :root {
   --primary: #2563eb;
   --bg-color: #f8fafc;
@@ -51,13 +53,6 @@ header {
   padding: 1.5rem;
   box-shadow: 0 1px 3px rgba(0,0,0,0.1);
   transition: box-shadow 0.3s ease, border-color 0.3s ease;
-}
-
-.card.needs-info {
-  border-color: var(--warning);
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.4);
-  position: relative;
-  z-index: 1;
 }
 
 @keyframes spin {
@@ -129,16 +124,6 @@ header {
   max-width: 500px;
 }
 
-.form-group {
-  margin-bottom: 1rem;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 0.5rem;
-  font-size: 0.875rem;
-}
-
 .tabs {
   display: flex;
   gap: 1rem;
@@ -173,13 +158,24 @@ header {
 }
 
 .group-header {
-  margin: 2rem 0 1rem 0;
+  margin: 2rem 0 1rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
   font-size: 1.1rem;
   color: var(--text-main);
   text-transform: capitalize;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+}
+
+.group-header:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
 }
 
 .badge {

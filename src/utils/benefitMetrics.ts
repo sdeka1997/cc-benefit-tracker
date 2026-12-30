@@ -1,5 +1,7 @@
+import { calculateCurrentUsedAmount } from './usageLedger';
 import type { Benefit } from '../types/index';
-import { calculateCurrentUsedAmount, getDaysRemaining, getPeriodEndDate } from './dateUtils';
+import { getDaysRemaining, getPeriodEndDate } from './dateUtils';
+import { benefitDateNeeded } from './benefitRules';
 
 export interface BenefitMetrics {
   currentUsedAmount: number;
@@ -8,28 +10,21 @@ export interface BenefitMetrics {
   percent: number;
   daysLeft: number;
   isFullyUsed: boolean;
-  expiryDate: Date;
+  expiryDate: Date | null;
+  needsDate: boolean;
 }
 
-export const needsAnniversaryDate = (benefit: Benefit): boolean => {
-  return benefit.frequency === 'anniversary';
-};
-
-export const calculateBenefitMetrics = (benefit: Benefit, cardAnnualFeeDateStr?: string): BenefitMetrics => {
-  const startDate = benefit.expirationDate 
-    ? new Date(benefit.expirationDate) 
-    : (cardAnnualFeeDateStr ? new Date(cardAnnualFeeDateStr) : new Date());
-  
-  // Ensure startDate is treated as local noon to avoid timezone shifts
-  startDate.setHours(12, 0, 0, 0);
-
-  const currentUsedAmount = calculateCurrentUsedAmount(benefit, startDate.toISOString());
-  const remaining = Math.max(0, benefit.totalAmount - currentUsedAmount);
-  const remainingPercent = (remaining / benefit.totalAmount) * 100;
-  const percent = Math.min(100, (currentUsedAmount / benefit.totalAmount) * 100);
-  const daysLeft = getDaysRemaining(benefit, startDate.toISOString());
-  const isFullyUsed = remaining <= 0;
-  const expiryDate = getPeriodEndDate(benefit, startDate.toISOString());
+export const calculateBenefitMetrics = (benefit: Benefit, cardAnnualFeeDateStr?: string, now = new Date()): BenefitMetrics => {
+  const currentUsedAmount = calculateCurrentUsedAmount(benefit, cardAnnualFeeDateStr, now);
+  const redeemed = currentUsedAmount > 0 && (benefit.redemptionMode === 'single_use' || (benefit.frequency === 'interval' && !benefit.requiresIssuance));
+  const needsDate = benefitDateNeeded(benefit);
+  const allowance = Number.isFinite(benefit.totalAmount) && benefit.totalAmount > 0 ? benefit.totalAmount : 0;
+  const remaining = needsDate || redeemed ? 0 : Math.max(0, Math.round((allowance - currentUsedAmount) * 100) / 100);
+  const remainingPercent = (benefit.totalAmount > 0 ? remaining / benefit.totalAmount : 0) * 100;
+  const percent = redeemed ? 100 : Math.min(100, (benefit.totalAmount > 0 ? currentUsedAmount / benefit.totalAmount : 0) * 100);
+  const daysLeft = needsDate || (benefit.frequency === 'interval' && remaining > 0) ? Infinity : getDaysRemaining(benefit, cardAnnualFeeDateStr, now);
+  const isFullyUsed = !needsDate && remaining <= 0;
+  const expiryDate = getPeriodEndDate(benefit, cardAnnualFeeDateStr, now);
 
   return {
     currentUsedAmount,
@@ -38,6 +33,7 @@ export const calculateBenefitMetrics = (benefit: Benefit, cardAnnualFeeDateStr?:
     percent,
     daysLeft,
     isFullyUsed,
-    expiryDate
+    expiryDate,
+    needsDate
   };
 };

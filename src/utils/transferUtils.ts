@@ -1,9 +1,7 @@
+import { isCardClosed, isBeforeOpening } from './accountDates';
+import { REWARD_PROFILES, TRANSFER_MINIMUMS, TRANSFER_TIERS, PROGRAM_MINIMUM_ONLY } from '../data/rewardPrograms';
 import type { CreditCard } from '../types/index.ts';
 import type { ProgramId, TransferPreferences, TransferRatio, TransferRoute } from '../types/transfers.ts';
-
-export function localDateString(date = new Date()): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
 
 export function effectiveRatio(route: TransferRoute, date: string, preferences: TransferPreferences): TransferRatio | null {
   if (route.addedOn && date < route.addedOn) return null;
@@ -16,18 +14,30 @@ export function effectiveRatio(route: TransferRoute, date: string, preferences: 
   return latest ? latest.after : route.ratio;
 }
 
+export function transferTiers(route: TransferRoute, preferences: TransferPreferences) {
+  const program = route.program;
+  if (!route.alternateRatio || (program !== 'chase' && program !== 'citi')) return [];
+  return TRANSFER_TIERS[program].map(group => ({
+    ...group, preference: { [program]: group.tier }, selected: preferences[program] === group.tier,
+  }));
+}
+
+export function sendConstraint(amount: number, program: ProgramId, rules: ReturnType<typeof transferRules>) {
+  const minimum = rules?.minimum ?? PROGRAM_MINIMUM_ONLY[program];
+  if (minimum && amount < minimum) return `Min. ${minimum.toLocaleString('en-US')}`;
+  if (rules && amount % rules.increment !== 0) return `Multiples of ${rules.increment.toLocaleString('en-US')}`;
+  return null;
+}
+
 export function transferRateOptions(route: TransferRoute, date: string, preferences: TransferPreferences, onlyMine = false) {
   const selected = { ratio: effectiveRatio(route, date, preferences), preferences, label: '', cards: '' };
   const program = route.program;
   if (!route.alternateRatio || (program !== 'chase' && program !== 'citi')) return [selected];
-  const groups: { label: string; cards: string; preferences: TransferPreferences }[] = route.program === 'citi' ? [
-    { label: 'Elite / Premier +', cards: 'Citi Strata Elite, Strata Premier, Prestige and AT&T Access More', preferences: { ...preferences, citi: 'premium' } },
-    { label: 'Other cards', cards: 'Citi Strata, Double Cash, Custom Cash, ThankYou Preferred and other eligible ThankYou cards', preferences: { ...preferences, citi: 'standard' } },
-  ] : [
-    { label: 'Preferred / Ink', cards: 'Chase Sapphire Preferred, Ink Business Preferred and legacy Ink Plus', preferences: { ...preferences, chase: 'preferred' } },
-    { label: 'Reserve', cards: 'Chase Sapphire Reserve and Sapphire Reserve for Business', preferences: { ...preferences, chase: 'reserve' } },
-  ];
-  const options = groups.map(group => ({ ...group, ratio: effectiveRatio(route, date, group.preferences) }));
+  const options = transferTiers(route, preferences).map(group => {
+    const prefs = { ...preferences, ...group.preference };
+    return { label: group.label, cards: [group.title, group.more].filter(Boolean).join('. '),
+      preferences: prefs, ratio: effectiveRatio(route, date, prefs) };
+  });
   const [first, second] = options;
   const equal = first.ratio === null || second.ratio === null
     ? first.ratio === second.ratio
@@ -48,13 +58,9 @@ export function receivedPoints(amount: number, value: TransferRatio): number {
 }
 
 export function transferRules(program: ProgramId, preferences: TransferPreferences, partnerId?: string): { minimum: number; increment: number } | null {
-  if (program === 'wells-fargo') return { minimum: 1, increment: 1 };
-  if (program === 'bilt') return { minimum: preferences.bilt === 'blue' ? 2000 : 1000, increment: 1000 };
-  if (program === 'chase' || program === 'citi') return { minimum: 1000, increment: 1000 };
-  // Amex and Capital One have partner-specific increments. Do not imply all are 1,000.
-  if (program === 'amex' && partnerId === 'jetblue') return { minimum: 250, increment: 250 };
-  if (program === 'amex' && partnerId === 'qantas') return { minimum: 500, increment: 500 };
-  return null;
+  const definition = TRANSFER_MINIMUMS[program];
+  const tier = program in preferences ? preferences[program as keyof TransferPreferences] : undefined;
+  return (partnerId ? definition?.partners?.[partnerId] : undefined) ?? (tier ? definition?.tiers?.[tier] : undefined) ?? definition?.default ?? null;
 }
 
 export function requiredPoints(target: number, value: TransferRatio, rules: { minimum: number; increment: number }): number {
@@ -63,22 +69,14 @@ export function requiredPoints(target: number, value: TransferRatio, rules: { mi
   return Math.max(rules.minimum, Math.ceil((raw - 1e-8) / rules.increment) * rules.increment);
 }
 
-export function recognizedProgram(card: Pick<CreditCard, 'name' | 'templateId' | 'closedDate'>): ProgramId | null {
-  if (card.closedDate) return null;
-  const name = `${card.templateId ?? ''} ${card.name}`.toLowerCase().replace(/[-®™]/g, ' ');
-  if (/\bbilt\b/.test(name)) return 'bilt';
-  if (/\b(venture|spark miles)\b/.test(name)) return 'capital-one';
-  if (/sapphire (preferred|reserve)|ink (business )?(preferred|plus)|j\.?p\.? morgan reserve/.test(name)) return 'chase';
-  if (/strata|thankyou|thank you|double cash|custom cash|citi prestige|at&t access/.test(name)) return 'citi';
-  if (/autograph/.test(name)) return 'wells-fargo';
-  if (!/delta|hilton|marriott|cash/.test(name) && /((amex|american express|business) (platinum|gold|green)|membership rewards|everyday|blue business plus)/.test(name)) return 'amex';
-  return null;
+type ProgramAccount = Partial<Pick<CreditCard, 'id' | 'name' | 'templateId' | 'closedDate' | 'details'>>;
+function rewardProfile(card: ProgramAccount) {
+  if (isCardClosed(card) || isBeforeOpening(card)) return null;
+  if (card.details?.transferProgram) return {program: card.details.transferProgram, tier: card.details.transferTier};
+  return REWARD_PROFILES[card.templateId || card.id || ''] ?? null;
 }
-
-export function walletPreferences(cards: Pick<CreditCard, 'name' | 'templateId' | 'closedDate'>[]): Pick<TransferPreferences, 'chase' | 'citi'> {
-  const active = cards.filter(card => !card.closedDate);
-  return {
-    chase: active.some(card => recognizedProgram(card) === 'chase' && /reserve/i.test(card.name)) ? 'reserve' : 'preferred',
-    citi: active.some(card => recognizedProgram(card) === 'citi' && /strata (elite|premier)|prestige|access more/i.test(`${card.templateId ?? ''} ${card.name}`.replace(/-/g, ' '))) ? 'premium' : 'standard',
-  };
+export function recognizedProgram(card: ProgramAccount): ProgramId | null { return rewardProfile(card)?.program ?? null; }
+export function walletPreferences(cards: ProgramAccount[]): Pick<TransferPreferences, 'chase' | 'citi'> {
+  const profiles = cards.map(rewardProfile).filter(profile => profile !== null);
+  return { chase: profiles.some(profile => profile.program === 'chase' && profile.tier === 'reserve') ? 'reserve' : 'preferred', citi: profiles.some(profile => profile.program === 'citi' && profile.tier === 'premium') ? 'premium' : 'standard' };
 }

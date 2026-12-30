@@ -1,136 +1,105 @@
-import type { Benefit, CreditCard, ResetFrequency, PeriodType } from '../types/index';
-import { getDisplayBenefitName } from './stringUtils';
-import { BENEFIT_NAMES, BENEFIT_CONFIGS } from '../constants';
+import { RESET_FREQUENCIES, WALLET_SCHEMA_VERSION } from '../types/index';
+import { legacyCatalogMetadata } from './legacyCatalogMetadata';
+import { savedDate } from './dateUtils';
+import type { Benefit, CreditCard, DataReviewIssue, ResetFrequency } from '../types/index';
 import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
+import { withAccountBenefitRules } from './benefitRules';
+import { catalogConfiguration, reconcileConfiguration } from './catalogConfiguration';
 
-/**
- * Normalizes a single benefit's structure and configuration.
- * Used as a fallback for custom cards or to ensure basic field integrity.
- */
-export const normalizeBenefit = (b: Benefit, cardIssuer: string): Benefit => {
-  let name = getDisplayBenefitName(b.name);
-  const lowercaseName = name.toLowerCase();
+const CALENDAR_FREQUENCIES = new Set(['monthly', 'quarterly', 'semi_annually', 'annually']);
 
-  // 1. Initial defaults
-  let freq = (b.frequency as string) === 'calendar_year' ? 'annually' : b.frequency;
-  let unit = b.unit || '$';
-  let totalAmount = b.totalAmount;
-  let resetIntervalMonths = b.resetIntervalMonths;
-  let periodType = b.periodType || (freq === 'annually' || freq === 'anniversary' ? 'rolling' : 'calendar');
-
-  // 2. Identify known benefits by name to apply system configs
-  let configKey: string | null = null;
-  if (lowercaseName.includes('global entry') || lowercaseName.includes('tsa precheck')) {
-    configKey = BENEFIT_NAMES.GLOBAL_ENTRY;
-  } else if (lowercaseName.includes('companion award')) {
-    configKey = BENEFIT_NAMES.COMPANION_AWARD;
-  } else if (cardIssuer === 'Capital One' && lowercaseName.includes('travel credit')) {
-    configKey = BENEFIT_NAMES.TRAVEL_CREDIT;
-  } else if (lowercaseName.includes('hotel credit')) {
-    configKey = BENEFIT_NAMES.HOTEL_CREDIT;
-  }
-
-  // 3. Apply centralized configuration if found
-  if (configKey && BENEFIT_CONFIGS[configKey]) {
-    const config = BENEFIT_CONFIGS[configKey];
-    name = configKey; // Use standard constant name
-    if (config.defaultAmount !== undefined) totalAmount = config.defaultAmount;
-    if (config.frequency) freq = config.frequency;
-    if (config.periodType) periodType = config.periodType;
-    if (config.unit) unit = config.unit;
-    if (config.resetIntervalMonths) resetIntervalMonths = config.resetIntervalMonths;
-  }
-
-  // 4. Specific fallback logic for unnamed but common perks
-  if (!configKey && lowercaseName.includes('passes')) {
-    unit = 'passes';
-  }
-
+/** Structural legacy migration only. Labels never determine financial behavior. */
+export const normalizeBenefit = (benefit: Benefit, issuer?: string): Benefit => {
+  void issuer;
+  const frequency = (benefit.frequency as string) === 'calendar_year' ? 'annually' : benefit.frequency;
   return {
-    ...b,
-    name,
-    unit,
-    totalAmount,
-    resetIntervalMonths,
-    periodType: periodType as PeriodType,
-    frequency: freq as ResetFrequency
+    ...benefit,
+    frequency: frequency as ResetFrequency,
+    periodType: benefit.periodType ?? (CALENDAR_FREQUENCIES.has(frequency) ? 'calendar' : 'rolling'),
+    unit: benefit.unit ?? '$',
+    usages: benefit.usages ?? [],
+    usedAmount: benefit.usedAmount ?? 0,
   };
 };
 
 /**
- * Normalizes a CreditCard object. 
- * If the card has a templateId, the template becomes the master source of truth
- * for the card's name, issuer, fee, and benefit list.
+ * Saved snapshots are authoritative. Stable IDs link catalog definitions; exact
+ * names are used ONLY to attach an unambiguous legacy record before schema v3.
+ * Unknown and discontinued records are retained and flagged, never hidden.
  */
 export const normalizeCard = (card: CreditCard): CreditCard => {
-  const templateId = card.templateId || (card as any).id; // Fallback for legacy data
-  const template = PREPOPULATED_CARDS.find(p => p.id === templateId);
-
-  // 1. Basic field initialization (ensure required fields exist)
-  const annualFeeDate = card.annualFeeDate || (card as any).anniversaryDate || new Date().toISOString();
-  const isAnnualFeeDateSet = card.isAnnualFeeDateSet ?? (card as any).isAnniversarySet ?? true;
-
-  // 2. If no template exists (Custom Card), just perform basic normalization
-  if (!template) {
-    return {
-      ...card,
-      annualFeeDate,
-      isAnnualFeeDateSet,
-      benefits: card.benefits.map(b => normalizeBenefit(b, card.issuer))
-    };
-  }
-
-  // 3. TEMPLATE SYNC (Master List Logic)
-  // We reconstruct the benefit list based on the template.
-  const matchedIds = new Set<string>();
-  const syncedBenefits = template.benefits.map(templateBenefit => {
-    const templateName = templateBenefit.name.toLowerCase();
-    
-    // Find matching existing benefit by name
-    const existingBenefit = card.benefits.find(b => {
-      const bName = b.name.toLowerCase();
-      const bDisplayName = getDisplayBenefitName(b.name).toLowerCase();
-      return bName === templateName || bDisplayName === templateName;
-    });
-
-    if (existingBenefit) {
-      matchedIds.add(existingBenefit.id);
-      // MERGE: Keep user data (id, usages, expiration), take configuration from template
-      return {
-        ...existingBenefit,
-        name: templateBenefit.name,
-        totalAmount: templateBenefit.totalAmount,
-        frequency: templateBenefit.frequency,
-        periodType: templateBenefit.periodType,
-        resetIntervalMonths: templateBenefit.resetIntervalMonths,
-        unit: templateBenefit.unit,
-        category: templateBenefit.category,
-        isCustom: false,
-        // Carry over expiration logic
-        expirationDate: existingBenefit.expirationDate || existingBenefit.issueDate || (card as any).anniversaryDate || annualFeeDate,
-        isExpirationSet: existingBenefit.isExpirationSet ?? (card as any).isAnniversarySet ?? false
-      };
+  const legacy = card as CreditCard & { anniversaryDate?: string; isAnniversarySet?: boolean };
+  const template = PREPOPULATED_CARDS.find(item => item.id === (card.templateId || card.id));
+  const issues: DataReviewIssue[] = [];
+  const annualFeeDate = card.annualFeeDate || legacy.anniversaryDate || '';
+  const confirmed = !!annualFeeDate && (card.isAnnualFeeDateSet ?? legacy.isAnniversarySet ?? true);
+  const stored = (card.benefits ?? []).map(benefit => normalizeBenefit((card.dataSchemaVersion ?? 0) < WALLET_SCHEMA_VERSION ? legacyCatalogMetadata(card.templateId || card.id, benefit) : benefit));
+  const matched = new Set<Benefit>();
+  const result: Benefit[] = [];
+  const isLegacy = (card.dataSchemaVersion ?? 0) < WALLET_SCHEMA_VERSION;
+  if (template) for (const published of template.benefits) {
+    const candidates = stored.filter(benefit => !benefit.isCustom && !(benefit.requiresIssuance && !benefit.manualOnly) && (
+      benefit.catalogBenefitId ? benefit.catalogBenefitId === published.catalogBenefitId
+        : isLegacy && benefit.name.trim().toLowerCase() === published.name.trim().toLowerCase()
+    ));
+    if (candidates.length > 1) {
+      issues.push({ code: 'catalog-ambiguous', message: `${published.name}: multiple saved records match. They have been kept separately; choose which is the recurring benefit.` });
+      for (const benefit of candidates) { matched.add(benefit); result.push(benefit); }
+      continue;
     }
-    
-    // ADD: New benefit from template the user doesn't have yet
-    return { ...templateBenefit, isCustom: false };
-  });
-
-  // Keep stored benefits this template doesn't know about instead of dropping them.
-  // A client running an older template (e.g. a stale tab of the deployed app) would
-  // otherwise delete benefits added in a newer version and sync the deletion to the
-  // cloud. They stay in the data but are not displayed (see isBenefitAvailable).
-  const unmatchedBenefits = card.benefits.filter(b => !matchedIds.has(b.id));
-
-  // 4. Return the card fully synchronized with its template
+    const saved = candidates[0];
+    if (saved) {
+      const merged = reconcileConfiguration(saved, published);
+      // Compatibility for already confirmed catalog awards. Never assign a year
+      // or source here: those require an explicit confirmation by the user.
+      const issued = !!((published.annualCardBenefit || published.scheduleOnly || published.manualOnly) && saved.isExpirationSet && saved.expirationDate);
+      if (merged.catalogUpdate) issues.push({ code: 'catalog-difference', benefitId: saved.id, message: `${saved.name}: your saved settings differ from the published benefit. Your settings have been kept.` });
+      if (!issued) {
+        matched.add(saved);
+        result.push(merged);
+        continue;
+      }
+      // Keep the fixed certificate in the personal records below and initialize
+      // its independent catalog schedule on this read, even after a cold reload.
+      stored[stored.indexOf(saved)] = { ...merged, isCustom: true, requiresIssuance: true, manualOnly: false, scheduleOnly: false, startsAfterFirstAnniversary: false };
+    }
+    const baseId = `${card.id}:catalog:${published.catalogBenefitId}`;
+    let id = baseId, suffix = 0;
+    while (stored.some(benefit => benefit.id === id)) id = `${baseId}:renewal:${++suffix}`;
+    result.push({ ...published, id, catalogBaseline: catalogConfiguration(published), usages: [], usedAmount: 0, isCustom: false });
+  }
+  for (const benefit of stored) {
+    if (matched.has(benefit)) continue;
+    const retired = !!template && !!benefit.catalogBenefitId && !template.benefits.some(published => published.catalogBenefitId === benefit.catalogBenefitId);
+    result.push({ ...benefit, ...(retired ? { catalogRetired: true } : {}) });
+    if (retired || (template && !benefit.isCustom && !benefit.requiresIssuance && !benefit.catalogBenefitId)) issues.push({ code: 'unlinked-benefit', benefitId: benefit.id, message: `${benefit.name}: this saved benefit has no current catalog match. It is retained with its saved rules.` });
+  }
+  for (const benefit of result) {
+    if (!RESET_FREQUENCIES.includes(benefit.frequency)) issues.push({code:'unknown-frequency',benefitId:benefit.id,message:`${benefit.name}: confirm its reset schedule. The saved schedule is unchanged.`});
+    if (benefit.frequency === 'interval' && (!Number.isInteger(benefit.resetIntervalMonths) || benefit.resetIntervalMonths! <= 0)) issues.push({code:'invalid-interval',benefitId:benefit.id,message:`${benefit.name}: confirm its reimbursement interval.`});
+    if (new Set(benefit.usages.map(usage=>usage.id)).size !== benefit.usages.length) issues.push({code:'duplicate-usage-id',benefitId:benefit.id,message:`${benefit.name}: some history entries share an identifier. They are preserved; resolve the duplicate before editing.`});
+    if (!Number.isFinite(benefit.totalAmount) || benefit.totalAmount <= 0) issues.push({code:'invalid-allowance',benefitId:benefit.id,message:`${benefit.name}: the saved allowance is invalid. Enter the actual allowance.`});
+    for (const [label,value] of [['issuance',benefit.issueDate],['expiration',benefit.expirationDate]] as const) if (value && !savedDate(value)) issues.push({code:'invalid-benefit-date',benefitId:benefit.id,message:`${benefit.name}: its saved ${label} date needs review.`});
+    if (benefit.requiresIssuance && !benefit.certificateType && benefit.unit !== '$' && !benefit.cashCreditType) issues.push({code:'unknown-award-type',benefitId:benefit.id,message:`${benefit.name}: confirm its award type before grouping it with other certificates.`});
+    const expiry=benefit.requiresIssuance && benefit.isExpirationSet ? savedDate(benefit.expirationDate) : null, issued=savedDate(benefit.issueDate) ?? savedDate(benefit.annualAwardPeriodStart);
+    for(const usage of benefit.usages) {
+      const day=savedDate(usage.date);
+      if(!day || !Number.isFinite(usage.amount) || usage.amount<=0 || day>new Date(new Date().getFullYear(),new Date().getMonth(),new Date().getDate(),23,59,59) || (issued && day<issued) || (expiry && day>new Date(expiry.getFullYear(),expiry.getMonth(),expiry.getDate(),23,59,59))) issues.push({code:'historical-usage-review',benefitId:benefit.id,message:`${benefit.name}: a saved usage has an invalid amount/date or falls outside known availability. It has not been removed.`});
+    }
+  }
+  if(card.details?.earningRates && !card.details.earningRatesSource) issues.push({code:'earning-source-unknown',message:'Your saved earning rates have no published/custom selection. They are preserved; choose Use published rates if you want catalog updates.'});
+  const ids = result.map(benefit => benefit.id);
+  if (new Set(ids).size !== ids.length) issues.push({ code: 'duplicate-benefit-id', message: 'Some saved benefits share an identifier. Their records are preserved; resolve the duplicate before editing those benefits.' });
+  if (annualFeeDate && !Number.isFinite(new Date(annualFeeDate).getTime())) issues.push({ code: 'invalid-fee-date', message: 'The saved annual fee date is invalid. Enter the actual date; no replacement has been assumed.' });
+  for (const [label,value] of [['opening',card.details?.openedOn],['anniversary',card.details?.anniversaryOn],['closing',card.closedDate]] as const) if (value && !savedDate(value)) issues.push({code:'invalid-account-date',message:`The saved ${label} date needs review. No replacement has been assumed.`});
+  if (template && card.annualFeeAmount !== template.annualFeeAmount) issues.push({ code: 'annual-fee-difference', message: `Your saved annual fee is $${card.annualFeeAmount}; the catalog lists $${template.annualFeeAmount}. Your saved fee is unchanged.` });
   return {
     ...card,
-    templateId: template.id,
-    name: template.name,
-    issuer: template.issuer,
-    annualFeeAmount: template.annualFeeAmount,
+    templateId: card.templateId ?? template?.id,
+    dataSchemaVersion: WALLET_SCHEMA_VERSION,
     annualFeeDate,
-    isAnnualFeeDateSet,
-    benefits: [...syncedBenefits, ...unmatchedBenefits]
+    isAnnualFeeDateSet: confirmed,
+    reviewIssues: issues,
+    benefits: result.map(benefit => withAccountBenefitRules(card, benefit)),
   };
 };

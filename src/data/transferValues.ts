@@ -3,7 +3,7 @@ import type { TransferSource } from '../types/transfers.ts';
 export type ValueSourceId = 'nerdwallet' | 'awardwallet' | 'tpg' | 'frequentmiler';
 export interface ValueObservation { source: ValueSourceId; cents: number }
 export interface PartnerValueEvidence { observations: ValueObservation[]; note?: string }
-export const VALUE_RESEARCHED_ON = '2026-12-24';
+export const VALUE_REVIEWED_ON = '2026-12-24';
 export const VALUE_SOURCES: Record<ValueSourceId, TransferSource & { date: string; method: string }> = {
   nerdwallet: {
     title: 'NerdWallet', date: '2026-11-16',

@@ -1,31 +1,32 @@
+import { formatSavedDate as dateLabel } from '../utils/formatUtils';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowRightLeft, CalendarDays, Check, ChevronRight, ExternalLink, Info, Plane, Search, TrainFront, X, Building2 } from 'lucide-react';
 import { TRANSFER_PARTNERS, TRANSFER_PROGRAMS, TRANSFERS_VERIFIED_ON } from '../data/transferPartners';
-import { localDateString, ratioLabel, receivedPoints, recognizedProgram, requiredPoints, transferRules, walletPreferences, transferRateOptions } from '../utils/transferUtils';
+import { sendConstraint, ratioLabel, receivedPoints, recognizedProgram, requiredPoints, transferRules, walletPreferences, transferRateOptions } from '../utils/transferUtils';
 import type { CreditCard } from '../types/index';
 import type { PartnerCategory, ProgramId, TransferPartner, TransferPreferences, TransferRoute } from '../types/transfers';
 import { TransferDetailsContent } from './TransferDetailsContent';
 import { VALUE_SOURCES } from '../data/transferValues';
 import { TRANSFER_VALUE_GUIDANCE, VALUE_LABELS } from '../data/transferGuidance';
 import { assessTransferValue } from '../utils/transferValueUtils';
-import '../styles/transfers.css';
 
 const number = (value: number) => value.toLocaleString('en-US');
-const dateLabel = (date: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(`${date}T12:00:00`));
 const categoryIcon = { Airline: Plane, Hotel: Building2, Rail: TrainFront };
 const initialPreferences: TransferPreferences = { chase: 'preferred', citi: 'premium', bilt: 'blue' };
 
 interface Selection { partner: TransferPartner; route: TransferRoute }
-interface Props { cards: CreditCard[]; signedIn: boolean }
+interface Props { cards: CreditCard[]; signedIn: boolean; today: string }
 
-export function TransferPartners({ cards, signedIn }: Props) {
+export function TransferPartners({ cards, signedIn, today }: Props) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<PartnerCategory | 'All'>('All');
   const [programs, setPrograms] = useState<ProgramId[]>(TRANSFER_PROGRAMS.map(program => program.id));
   const [onlyMine, setOnlyMine] = useState(false);
   const [preferences, setPreferences] = useState(initialPreferences);
-  const today = localDateString();
-  const [asOf, setAsOf] = useState(today < TRANSFERS_VERIFIED_ON ? TRANSFERS_VERIFIED_ON : today);
+  const [asOfOverride, setAsOfOverride] = useState<string | null>(null);
+  const currentRateDay = today < TRANSFERS_VERIFIED_ON ? TRANSFERS_VERIFIED_ON : today;
+  const asOf = asOfOverride ?? currentRateDay;
+  const setAsOf = (value: string) => setAsOfOverride(value === currentRateDay ? null : value);
   const [amountInput, setAmountInput] = useState('10000');
   const [mode, setMode] = useState<'send' | 'receive'>('send');
   const [calculatorDraft, setCalculatorDraft] = useState({ amount: amountInput, mode, bilt: preferences.bilt });
@@ -47,20 +48,9 @@ export function TransferPartners({ cards, signedIn }: Props) {
     return partner.routes.some(route => visiblePrograms.some(program => program.id === route.program)
       && (!route.addedOn || route.addedOn <= asOf));
   });
-  const futureChanges = TRANSFER_PARTNERS.flatMap(partner => partner.routes.flatMap(route => (route.changes ?? []).filter(change => change.date > asOf).map(change => ({ partner, route, change }))));
-
-  useEffect(() => {
-    let previousDay = localDateString();
-    const timer = window.setInterval(() => {
-      const nextDay = localDateString();
-      if (nextDay !== previousDay) {
-        const oldDay = previousDay;
-        setAsOf(value => value === oldDay ? nextDay : value);
-        previousDay = nextDay;
-      }
-    }, 60000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const nextChange = TRANSFER_PARTNERS.flatMap(partner => partner.routes.flatMap(route =>
+    (route.changes ?? []).filter(change => change.date > asOf).map(change => ({ partner, route, change }))
+  )).sort((a, b) => a.change.date.localeCompare(b.change.date))[0];
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -118,12 +108,13 @@ export function TransferPartners({ cards, signedIn }: Props) {
     const buttons = options.map(option => {
       const value = option.ratio;
       const rules = transferRules(programId, option.preferences, partner.id);
-      const output = value ? (mode === 'send' ? receivedPoints(amount, value) : rules ? requiredPoints(amount, value, rules) : null) : null;
+      const warning = mode === 'send' && value && sendConstraint(amount, programId, rules);
+      const output = value && !warning ? (mode === 'send' ? receivedPoints(amount, value) : rules ? requiredPoints(amount, value, rules) : null) : null;
       const assessment = assessTransferValue(partner.id, value);
-      return <button key={option.label || 'shared'} className={`transfer-rate ${split ? 'transfer-rate-tier' : ''} ${upcoming ? 'has-change' : ''} ${!value ? 'has-ended' : `value-${assessment.tone}`}`} onClick={() => { if (!onlyMine) setPreferences(option.preferences); setSelection({ partner, route }); }} aria-label={`${partner.name}, ${TRANSFER_PROGRAMS.find(p => p.id === programId)?.name}${option.label ? `, ${option.label}` : ''}: ${value ? ratioLabel(value) : 'transfers ended'}${calculatorEnabled && output !== null ? `, ${number(output)} ${mode === 'send' ? partner.currency : 'source points needed'}` : ''}${badge ? `, ${badge}` : ''}${value ? `, ${assessment.label}` : ''}. View details.`}>
+      return <button key={option.label || 'shared'} className={`transfer-rate ${split ? 'transfer-rate-tier' : ''} ${upcoming ? 'has-change' : ''} ${!value ? 'has-ended' : `value-${assessment.tone}`}`} onClick={() => { if (!onlyMine) setPreferences(option.preferences); setSelection({ partner, route }); }} aria-label={`${partner.name}, ${TRANSFER_PROGRAMS.find(p => p.id === programId)?.name}${option.label ? `, ${option.label}` : ''}: ${value ? ratioLabel(value) : 'transfers ended'}${calculatorEnabled && warning ? `, ${warning}` : calculatorEnabled && output !== null ? `, ${number(output)} ${mode === 'send' ? partner.currency : 'source points needed'}` : ''}${badge ? `, ${badge}` : ''}${value ? `, ${assessment.label}` : ''}. View details.`}>
         {option.label && <span className="transfer-rate-card-group" title={option.cards}>{option.label}</span>}
         <span className="transfer-ratio">{value ? ratioLabel(value) : 'Ended'} <ChevronRight size={12} aria-hidden="true" /></span>
-        {calculatorEnabled && value && <span className="transfer-output">{output === null ? 'Check increments' : number(output)}{mode === 'receive' && output !== null ? ' needed' : ''}</span>}
+        {calculatorEnabled && value && <span className="transfer-output">{warning || (output === null ? 'Check increments' : number(output))}{mode === 'receive' && output !== null ? ' needed' : ''}</span>}
         {!split && dateBadge}
       </button>;
     });
@@ -142,7 +133,11 @@ export function TransferPartners({ cards, signedIn }: Props) {
         </div>
       </div>
 
-      {futureChanges.length > 0 && <div className="transfer-change-banner"><CalendarDays size={19} aria-hidden="true" /><p><strong>Bilt → Hyatt changes {dateLabel('2027-01-01')}.</strong> 10,000 Bilt points will become 7,500 Hyatt points instead of 10,000.</p><button onClick={() => setSelection({ partner: futureChanges[0].partner, route: futureChanges[0].route })}>See change <ArrowRight size={14} aria-hidden="true" /></button></div>}
+      {nextChange && <div className="transfer-change-banner">
+        <CalendarDays size={19} aria-hidden="true" />
+        <p><strong>{TRANSFER_PROGRAMS.find(program => program.id === nextChange.route.program)?.name} → {nextChange.partner.name} changes {dateLabel(nextChange.change.date)}.</strong> {nextChange.change.description}</p>
+        <button onClick={() => setSelection({ partner: nextChange.partner, route: nextChange.route })}>See change <ArrowRight size={14} aria-hidden="true" /></button>
+      </div>}
       {asOf > today && <p className="transfer-preview-note">Previewing known rates for {dateLabel(asOf)}. Includes announced changes; future unannounced changes aren’t predicted. <button onClick={() => setAsOf(today < TRANSFERS_VERIFIED_ON ? TRANSFERS_VERIFIED_ON : today)}>Back to current rates</button></p>}
 
       <div className="transfer-filter-bar">

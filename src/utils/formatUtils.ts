@@ -1,4 +1,12 @@
 import { format } from 'date-fns';
+import { savedDate } from './dateUtils';
+import type { Benefit } from '../types/index';
+
+export function getBenefitScheduleLabel(benefit: Benefit): string {
+  if (!benefit.requiresIssuance) return getFrequencyLabel(benefit.frequency);
+  if (benefit.awardSource === 'annual') return 'Anniversary';
+  return !benefit.unit || benefit.unit === '$' ? 'Issued balance' : 'Issued certificate';
+}
 
 /**
  * Formats a number as USD currency.
@@ -17,23 +25,8 @@ export const formatBenefitValue = (amount: number, unit?: string): string => {
   if (!unit || unit === '$') {
     return formatCurrency(amount);
   }
-  return `${amount} ${unit}`;
-};
-
-/**
- * Formats a date string or object to a local date string.
- */
-export const formatDate = (date: string | Date): string => {
-  const d = typeof date === 'string' ? new Date(date) : date;
-  return d.toLocaleDateString();
-};
-
-/**
- * Formats a date string or object to a short readable string (e.g., Jan 1, 2024).
- */
-export const formatShortDate = (date: string | Date): string => {
-  const d = typeof date === 'string' ? new Date(date) : date;
-  return format(d, 'MMM d, yyyy');
+  const singular: Record<string, string> = { awards: 'award', nights: 'night', passes: 'pass', miles: 'mile', points: 'point' };
+  return `${amount} ${amount === 1 ? singular[unit] ?? unit : unit}`;
 };
 
 /**
@@ -53,3 +46,9 @@ export const getFrequencyLabel = (frequency: string): string => {
   const normalizedFreq = frequency.toLowerCase().replace(' ', '_');
   return labels[normalizedFreq] || frequency.replace('_', ' ');
 };
+
+/** Date-only values stay local; malformed saved dates remain reviewable rather than crashing a view. */
+export function formatSavedDate(value: string | undefined, pattern = 'MMM d, yyyy', fallback = 'Date needed'): string {
+  const date = savedDate(value);
+  return date ? format(date, pattern) : fallback;
+}

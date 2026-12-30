@@ -1,12 +1,16 @@
+import { useExpirationEditor } from '../hooks/useExpirationEditor';
 import React, { useState } from 'react';
 import { Trash2, ChevronDown, ChevronUp, History, Plus, X as CloseIcon, Check, Calendar, AlertCircle } from 'lucide-react';
+import { useDraftDate } from '../hooks/useCurrentDay';
+import { benefitHistory } from '../utils/benefitHistory';
 import type { Benefit } from '../types/index';
 import { getStatusColor } from '../utils/dateUtils';
-import { getDisplayBenefitName } from '../utils/stringUtils';
-import { formatBenefitValue, getFrequencyLabel } from '../utils/formatUtils';
-import { calculateBenefitMetrics, needsAnniversaryDate } from '../utils/benefitMetrics';
+import { getAwardTitle } from '../utils/stringUtils';
+import { formatBenefitValue, getBenefitScheduleLabel, formatSavedDate } from '../utils/formatUtils';
+import { calculateBenefitMetrics } from '../utils/benefitMetrics';
 import { MinimalButton } from './MinimalButton';
-import { STATUS_COLORS, BENEFIT_CONFIGS } from '../constants';
+import { STATUS_COLORS } from '../constants';
+import { benefitDateNeeded, annualCertificateExpirationNeeded } from '../utils/benefitRules';
 
 interface BenefitItemProps {
   benefit: Benefit;
@@ -14,118 +18,121 @@ interface BenefitItemProps {
   onDeleteUsage: (benefitId: string, usageId: string) => void;
   onUpdateBenefit?: (bId: string, updates: Partial<Benefit>) => void;
   annualFeeDate?: string;
-  hideBorder?: boolean;
   hideAddButton?: boolean;
 }
 
-export const BenefitItem: React.FC<BenefitItemProps> = ({ 
-  benefit, 
-  onAddUsage, 
-  onDeleteUsage, 
+export const BenefitItem: React.FC<BenefitItemProps> = ({
+  benefit,
+  onAddUsage,
+  onDeleteUsage,
   onUpdateBenefit,
-  annualFeeDate, 
-  hideBorder, 
-  hideAddButton 
+  annualFeeDate,
+  hideAddButton
 }) => {
+  const [error, setError] = useState('');
   const [quickAmount, setQuickAmount] = useState<string>('');
   const [description, setDescription] = useState<string>('');
-  const [usageDate, setUsageDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const { today, date: usageDate, setDate, resetDate } = useDraftDate();
   const [showHistory, setShowHistory] = useState(false);
+  const [historyScope, setHistoryScope] = useState<'period' | 'all'>('period');
+  const periodHistory = benefitHistory(benefit, annualFeeDate, 'period');
+  const visibleHistory = historyScope === 'all' ? benefitHistory(benefit, annualFeeDate, 'all') : periodHistory;
   const [showAddForm, setShowAddForm] = useState(false);
-  const [isEditingExpiration, setIsEditingExpiration] = useState(false);
-  const [tempExpirationDate, setTempExpirationDate] = useState<string>(benefit.expirationDate ? benefit.expirationDate.split('T')[0] : '');
+  const editor = useExpirationEditor();
+  const isEditingExpiration = editor.id === benefit.id;
 
   // Calculate current period metrics using centralized utility
   const metrics = calculateBenefitMetrics(benefit, annualFeeDate);
   const { currentUsedAmount, remaining, remainingPercent, percent, expiryDate } = metrics;
 
   const isMonetary = !benefit.unit || benefit.unit === '$';
-  const displayName = getDisplayBenefitName(benefit.name);
-  const config = BENEFIT_CONFIGS[displayName];
 
   const handleAdd = () => {
     const amount = parseFloat(quickAmount);
-    if (!isNaN(amount) && amount > 0) {
-      // Parse the local date string (YYYY-MM-DD) correctly to avoid UTC timezone shifts
-      const [year, month, day] = usageDate.split('-').map(Number);
-      const localDate = new Date(year, month - 1, day, 12, 0, 0); // Set to noon local time
-      
-      onAddUsage(benefit.id, amount, description || 'Manual entry', localDate.toISOString());
+    try {
+      // Keep the selected calendar day stable when syncing across time zones.
+      onAddUsage(benefit.id, amount, description || 'Manual entry', usageDate);
+      setError('');
       setQuickAmount('');
       setDescription('');
-      setUsageDate(new Date().toISOString().split('T')[0]);
+      resetDate();
       setShowAddForm(false);
-    }
+    } catch (failure) { setError((failure as Error).message); }
   };
 
   const subHeaderParts = [
-    config?.hideTotalInSubheader ? null : formatBenefitValue(benefit.totalAmount, benefit.unit),
-    getFrequencyLabel(benefit.frequency),
+    formatBenefitValue(benefit.totalAmount, benefit.unit),
+    getBenefitScheduleLabel(benefit),
     benefit.category?.toLowerCase()
   ].filter(Boolean);
 
-  const needsInfo = needsAnniversaryDate(benefit) && !benefit.isExpirationSet;
+  const needsInfo = benefitDateNeeded(benefit);
+  const needsExpiration = annualCertificateExpirationNeeded(benefit);
+  const hasEditableExpiry = benefit.frequency === 'anniversary' && (benefit.requiresIssuance || needsExpiration || (benefit.isExpirationSet && !benefit.accountAnniversary));
 
   return (
-    <div className="benefit-item" style={hideBorder ? { borderTop: 'none', marginTop: 0, paddingTop: 0 } : {}}>
+    <div className="benefit-item">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div style={{ flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <h4 style={{ margin: 0 }}>{displayName}</h4>
-            {needsAnniversaryDate(benefit) && (
+            <h4 style={{ margin: 0 }}>{getAwardTitle(benefit)}</h4>
+            {hasEditableExpiry && (!needsExpiration || isEditingExpiration) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                {isEditingExpiration || !benefit.isExpirationSet ? (
+                {isEditingExpiration ? (
                   <>
                     <Calendar size={14} color="var(--text-muted)" />
-                    <input 
-                      type="date" 
-                      value={tempExpirationDate} 
-                      onChange={e => setTempExpirationDate(e.target.value)}
-                      style={{ 
-                        height: '20px', 
-                        padding: '0 4px', 
-                        fontSize: '0.65rem', 
-                        borderRadius: '4px', 
+                    <input
+                      type="date"
+                      value={editor.date}
+                      onChange={e => editor.change(e.target.value)}
+                      style={{
+                        height: '20px',
+                        padding: '0 4px',
+                        fontSize: '0.65rem',
+                        borderRadius: '4px',
                         border: `1px solid ${needsInfo ? 'var(--warning)' : 'var(--border-color)'}`,
                       }}
                       autoFocus={isEditingExpiration}
                     />
-                    <button 
+                    <button
                       onClick={() => {
-                        if (!tempExpirationDate || !onUpdateBenefit) return;
-                        const [year, month, day] = tempExpirationDate.split('-').map(Number);
-                        const localDate = new Date(year, month - 1, day, 12, 0, 0);
-                        onUpdateBenefit(benefit.id, { expirationDate: localDate.toISOString(), isExpirationSet: true });
-                        setIsEditingExpiration(false);
+                        if (!editor.date || !onUpdateBenefit) return;
+                        try {
+                          editor.save(benefit, updates => onUpdateBenefit(benefit.id, updates));
+                          setError('');
+                        } catch (failure) { setError((failure as Error).message); }
                       }}
                       style={{ background: 'none', border: 'none', color: 'var(--success)', cursor: 'pointer', padding: '2px', display: 'flex', alignItems: 'center' }}
                       title="Save Expiration Date"
                     >
                       <Check size={14} />
                     </button>
-                    {benefit.isExpirationSet && (
-                      <button 
+                    <MinimalButton title="Cancel expiration edit" onClick={editor.cancel}>
+                      <CloseIcon size={14} />
+                    </MinimalButton>
+                    {benefit.isExpirationSet && !benefit.requiresIssuance && (
+                      <button
                         onClick={() => {
                           if (!onUpdateBenefit) return;
-                          onUpdateBenefit(benefit.id, { expirationDate: '', isExpirationSet: false });
-                          setTempExpirationDate('');
-                          setIsEditingExpiration(false);
+                          try {
+                            editor.save(benefit, updates => onUpdateBenefit(benefit.id, updates), true);
+                            setError('');
+                          } catch (failure) { setError((failure as Error).message); }
                         }}
                         style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px', display: 'flex', alignItems: 'center' }}
                         title="Clear Expiration Date"
                       >
-                        <CloseIcon size={14} />
+                        <Trash2 size={14} />
                       </button>
                     )}
                   </>
                 ) : (
-                  <MinimalButton 
+                  <MinimalButton
                     onClick={() => {
-                      setIsEditingExpiration(true);
-                      setTempExpirationDate(benefit.expirationDate ? benefit.expirationDate.split('T')[0] : '');
+                      editor.begin(benefit);
                     }}
                     color="var(--primary)"
-                    title={`Expires: ${expiryDate.toLocaleDateString()}`}
+                    title={`Expires: ${expiryDate?.toLocaleDateString() ?? 'not set'}`}
                   >
                     <Calendar size={14} />
                   </MinimalButton>
@@ -140,51 +147,57 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
       </div>
 
       {needsInfo && (
-        <div style={{ 
-          display: 'flex', 
-          alignItems: 'center', 
-          gap: '6px', 
-          backgroundColor: 'rgba(245, 158, 11, 0.1)', 
-          padding: '4px 8px', 
-          borderRadius: '4px', 
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
+          backgroundColor: 'rgba(245, 158, 11, 0.1)',
+          padding: '4px 8px',
+          borderRadius: '4px',
           marginTop: '8px',
           border: '1px solid rgba(245, 158, 11, 0.2)'
         }}>
           <AlertCircle size={12} color="var(--warning)" />
           <span style={{ fontSize: '0.65rem', color: '#92400e', fontWeight: '500' }}>
-            Action Required: Set an expiration date for this benefit.
+            {needsExpiration ? 'Add the expiration date shown on your issued award.' : 'Set the card opening date or account anniversary in My Wallet → Edit card. Fee dates do not control benefit resets.'}
           </span>
+          {needsExpiration && !isEditingExpiration && <button type="button" className="wallet-text-button" onClick={() => { editor.begin(benefit); }}>Add expiration date</button>}
         </div>
       )}
 
+      {error && <p role="alert" className="wallet-form-error">{error}</p>}
       <div className="progress-container" style={{ marginTop: '12px' }}>
-        <div 
-          className="progress-bar" 
-          style={{ 
-            width: `${percent}%`, 
+        <div
+          className="progress-bar"
+          style={{
+            width: `${percent}%`,
             background: getStatusColor(metrics.daysLeft, metrics.isFullyUsed)
-          }} 
+          }}
         />
       </div>
 
-      {!hideAddButton && showAddForm && (
+      {!hideAddButton && !needsInfo && showAddForm && (
         <div style={{ display: 'flex', gap: '6px', marginTop: '10px', padding: '8px', background: '#f8fafc', borderRadius: '4px', border: '1px solid var(--border-color)', alignItems: 'center' }}>
-          <input 
+          <input
             type="date"
+            max={today}
             value={usageDate}
-            onChange={(e) => setUsageDate(e.target.value)}
+            onChange={(e) => setDate(e.target.value)}
             style={{ width: '110px', padding: '4px 6px', fontSize: '0.8rem', borderRadius: '4px', border: '1px solid var(--border-color)' }}
             autoFocus
           />
-          <input 
-            type="number" 
-            placeholder={isMonetary ? "$" : "#"} 
+          <input
+            type="number"
+            min="0.01"
+            max={remaining}
+            step="any"
+            placeholder={isMonetary ? "$" : "#"}
             value={quickAmount}
             onChange={(e) => setQuickAmount(e.target.value)}
             style={{ width: '60px', padding: '4px 6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid var(--border-color)' }}
           />
-          <input 
-            placeholder="Note" 
+          <input
+            placeholder="Note"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             style={{ flex: 1, padding: '4px 6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid var(--border-color)' }}
@@ -192,21 +205,21 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
           <MinimalButton onClick={handleAdd} color={STATUS_COLORS.SUCCESS} title="Confirm">
             <Check size={16} />
           </MinimalButton>
-          <MinimalButton onClick={() => setShowAddForm(false)} color={STATUS_COLORS.MUTED} title="Cancel">
+          <MinimalButton onClick={() => { setShowAddForm(false); resetDate(); setQuickAmount(''); setDescription(''); }} color={STATUS_COLORS.MUTED} title="Cancel">
             <CloseIcon size={16} />
           </MinimalButton>
         </div>
       )}
-      
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <button 
+          <button
             onClick={() => setShowHistory(!showHistory)}
-            style={{ 
-              background: 'none', 
-              border: 'none', 
-              color: 'var(--primary)', 
-              fontSize: '0.75rem', 
+            style={{
+              background: 'none',
+              border: 'none',
+              color: 'var(--primary)',
+              fontSize: '0.75rem',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -215,15 +228,15 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
             }}
           >
             <History size={14} />
-            {benefit.usages.length} entries {showHistory ? <ChevronUp size={12}/> : <ChevronDown size={12}/>}
+            {visibleHistory.length} {visibleHistory.length === 1 ? 'entry' : 'entries'} {showHistory ? <ChevronUp size={12}/> : <ChevronDown size={12}/>}
           </button>
-          
-          {!hideAddButton && (
-            <button 
-              onClick={() => setShowAddForm(!showAddForm)} 
-              style={{ 
-                background: 'none', 
-                border: 'none', 
+
+          {!hideAddButton && !needsInfo && (
+            <button
+              onClick={() => setShowAddForm(!showAddForm)}
+              style={{
+                background: 'none',
+                border: 'none',
                 color: showAddForm ? 'var(--primary)' : 'var(--text-muted)',
                 display: 'flex',
                 alignItems: 'center',
@@ -236,34 +249,35 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
               title="Log Usage"
             >
               <Plus size={14} />
-              <span>Add</span>
+              <span>{benefit.redemptionMode === 'single_use' ? 'Redeem' : 'Add'}</span>
             </button>
           )}
         </div>
         <div style={{ fontSize: '0.75rem', textAlign: 'right', color: remainingPercent < 10 ? STATUS_COLORS.DANGER : STATUS_COLORS.MUTED, fontWeight: '500' }}>
-          {config?.displayMode === 'spent' 
-            ? `${formatBenefitValue(currentUsedAmount, benefit.unit)} spent`
-            : (remaining > 0 ? `${formatBenefitValue(remaining, benefit.unit)} remaining` : 'Fully used!')}
+          {needsInfo ? 'Date needed' : benefit.redemptionMode === 'single_use' && metrics.isFullyUsed ? `Used · ${formatBenefitValue(currentUsedAmount, benefit.unit)} saved` : (remaining > 0 ? `${formatBenefitValue(remaining, benefit.unit)} remaining` : 'Fully used!')}
         </div>
       </div>
 
       {showHistory && (
-        <div style={{ marginTop: '10px', maxHeight: '150px', overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px' }}>
-          {benefit.usages.length === 0 ? (
-            <div style={{ fontSize: '0.75rem', color: STATUS_COLORS.MUTED, textAlign: 'center' }}>No entries yet</div>
+        <div className="benefit-history">
+          <div className="benefit-history-scope" aria-label="Usage history period"><button type="button" aria-pressed={historyScope === 'period'} onClick={() => setHistoryScope('period')}>Current period ({periodHistory.length})</button><button type="button" aria-pressed={historyScope === 'all'} onClick={() => setHistoryScope('all')}>All history ({benefit.usages.length})</button></div>
+        <div style={{ marginTop: '6px', maxHeight: '150px', overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px' }}>
+          {visibleHistory.length === 0 ? (
+            <div style={{ fontSize: '0.75rem', color: STATUS_COLORS.MUTED, textAlign: 'center' }}>{historyScope === 'period' ? 'No entries this period' : 'No entries yet'}</div>
           ) : (
-            benefit.usages.slice().sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map((usage) => (
+            visibleHistory.map((usage) => (
               <div key={usage.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontWeight: '500' }}>{formatBenefitValue(usage.amount, benefit.unit)} - {usage.description}</div>
-                  <div style={{ color: STATUS_COLORS.MUTED, fontSize: '0.65rem' }}>{new Date(usage.date).toLocaleDateString(undefined, { timeZone: 'UTC' })}</div>
+                  <div style={{ color: STATUS_COLORS.MUTED, fontSize: '0.65rem' }}>{formatSavedDate(usage.date, 'P', 'Invalid date — review')}</div>
                 </div>
-                <MinimalButton onClick={() => onDeleteUsage(benefit.id, usage.id)} color={STATUS_COLORS.DANGER} title="Delete Entry">
+                <MinimalButton onClick={() => { try { onDeleteUsage(benefit.id, usage.id); setError(''); } catch (failure) { setError((failure as Error).message); } }} color={STATUS_COLORS.DANGER} title="Delete Entry">
                   <Trash2 size={12} />
                 </MinimalButton>
               </div>
             ))
           )}
+        </div>
         </div>
       )}
     </div>
