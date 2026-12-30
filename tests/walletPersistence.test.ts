@@ -132,3 +132,24 @@ test('changing account dates cannot strand recurring entries outside the account
     assert.equal(api.storedCards[0].closedDate, '2026-01-02');
   } finally { await unmount(); }
 });
+
+test('a plan transition cannot strand a hotel redemption, and a later cutoff keeps the entry', async () => {
+  const { createCardAccounts } = await import('../src/utils/cardCatalog.ts');
+  const { PREPOPULATED_CARDS } = await import('../src/data/prepopulatedCards.ts');
+  const [card] = createCardAccounts(PREPOPULATED_CARDS.find(item => item.id === 'bilt-palladium')!, 1);
+  const credit = card.benefits.find(item => item.accountRule)!;
+  credit.usages = [{ id: 'stay', date: '2026-04-01', amount: 125, description: 'Hotel' }];
+  browser.localStorage.clear();
+  browser.localStorage.setItem(key, JSON.stringify([card]));
+  const unmount = await mount();
+  const change = (biltEffectiveOn: string) => api.updateCardDetails(card.id, {
+    biltBenefitPlan: 'refreshed', biltEffectiveOn, rewardProgram: '', notes: '', earningRates: [],
+  });
+  try {
+    assert.throws(() => change('2026-04-01'), /Hotel Credit.*2026-04-01/);
+    assert.equal(browser.localStorage.getItem(key), JSON.stringify([card]));
+    await act(async () => change('2026-04-02'));
+    assert.equal(api.cards[0].details?.biltEffectiveOn, '2026-04-02');
+    assert.deepEqual(api.cards[0].benefits.find(item => item.id === credit.id)?.usages, credit.usages);
+  } finally { await unmount(); }
+});

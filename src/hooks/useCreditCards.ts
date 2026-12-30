@@ -65,8 +65,6 @@ export const useCreditCards = () => {
     const day = savedDate(closedDate);
     if (!day || day > new Date()) throw new Error('Enter a closing date on or before today.');
     setStoredCards(previous => updateAccount(previous, cardId, card => {
-      const opening = savedDate(card.details?.openedOn);
-      if (opening && day < opening) throw new Error('The closing date cannot precede the opening date.');
       const next = { ...card, closedDate };
       validateAccountWindowChange(card, normalizeCard(next));
       return next;
@@ -119,9 +117,6 @@ export const useCreditCards = () => {
       for (const value of [details.openedOn, details.anniversaryOn, details.biltEffectiveOn, feeDate]) if (value && !feeDateToISO(value)) throw new Error('Enter valid calendar dates.');
       if (details.lastFour && !validLastFour(details.lastFour)) throw new Error('Enter exactly four digits or leave the account number blank.');
       setStoredCards(previous => updateAccount(previous, id, card => {
-        const opening = savedDate(details.openedOn);
-        const closing = savedDate(card.closedDate);
-        if (opening && closing && opening > closing && details.openedOn !== card.details?.openedOn) throw new Error('The opening date cannot follow the closing date.');
         const dated = feeDate === undefined ? card : feeDate === ''
           ? { ...card, annualFeeDate: '', isAnnualFeeDateSet: false }
           : withAnnualFeeDate([card], id, feeDate)[0];

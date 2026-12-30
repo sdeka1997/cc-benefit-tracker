@@ -30,8 +30,13 @@ test('redemptions consume earliest expiry first and retain exact cents across mu
   assert.throws(() => allocateCashRedemption(grants, 15.01, format(new Date(), 'yyyy-MM-dd'), ''));
 });
 
-test('expired and not-yet-issued grants cannot inflate availability or fund a redemption', () => {
-  const grants = [grant('expired', 100, -1), {...grant('future', 200, 100), issueDate: format(addDays(new Date(), 10), 'yyyy-MM-dd')}, grant('current', 3.05, 40)];
+test('expired, unconfirmed and future grants cannot inflate availability or fund a redemption', () => {
+  const grants = [
+    grant('expired', 100, -1),
+    { ...grant('unconfirmed', 120, 5), isExpirationSet: false },
+    { ...grant('future', 200, 100), issueDate: format(addDays(new Date(), 10), 'yyyy-MM-dd') },
+    grant('current', 3.05, 40),
+  ];
   assert.equal(cashSummary(grants).remaining, 3.05);
   assert.deepEqual(allocateCashRedemption(grants, 3.05, format(new Date(), 'yyyy-MM-dd'), '').map(a => a.benefitId), ['current']);
   assert.throws(() => allocateCashRedemption(grants, -1, format(new Date(), 'yyyy-MM-dd'), ''));

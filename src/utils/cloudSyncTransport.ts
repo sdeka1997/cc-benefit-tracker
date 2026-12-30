@@ -31,7 +31,15 @@ export const firebaseSyncTransport: CloudSyncTransport = {
     const snapshot = await transaction.get(reference);
     const remote = parseCloudState(snapshot.exists() ? snapshot.data() as UserData : undefined, previous);
     const merged = update(remote);
-    if (canonicalJson(merged) !== canonicalJson(remote)) transaction.set(reference, cleanData({ ...merged, lastUpdated: new Date().toISOString() }) as UserData, { merge: true });
+    const lastUpdated = new Date().toISOString();
+    if (snapshot.exists() && canonicalJson(merged) === canonicalJson(remote)) {
+      // Advance the document version even if the user undid the entire edit.
+      // An older transaction must either have committed before this read or
+      // retry against the new version, where the stale session guard stops it.
+      transaction.update(reference, { lastUpdated });
+    } else {
+      transaction.set(reference, cleanData({ ...merged, lastUpdated }) as UserData, { merge: true });
+    }
     return merged;
   }),
   login: () => signInWithPopup(auth, googleProvider),

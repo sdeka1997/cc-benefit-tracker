@@ -12,7 +12,7 @@ export function cashRemaining(grant: Benefit): number {
 }
 
 export function cashAvailableOn(grant: Benefit, date = new Date()): boolean {
-  return !!grant.expirationDate && endOfDay(parseISO(grant.expirationDate)) >= startOfDay(date) && (!grant.issueDate || startOfDay(parseISO(grant.issueDate)) <= endOfDay(date)) && (!grant.earnedMonth || grant.earnedMonth <= `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`);
+  return !!grant.isExpirationSet && !!grant.expirationDate && endOfDay(parseISO(grant.expirationDate)) >= startOfDay(date) && (!grant.issueDate || startOfDay(parseISO(grant.issueDate)) <= endOfDay(date)) && (!grant.earnedMonth || grant.earnedMonth <= `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`);
 }
 
 export function cashSummary(grants: Benefit[], date = new Date()) {

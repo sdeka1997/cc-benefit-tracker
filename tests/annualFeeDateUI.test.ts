@@ -914,3 +914,86 @@ for (const product of ['atmos-summit', 'chase-bonvoy-boundless']) {
     } finally { await act(async () => root.unmount()); container.remove(); }
   });
 }
+
+test('editing an anniversary cannot combine two fully used travel credits into one period', async () => {
+  const [card] = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'cap1-venture-x')!, 1);
+  card.details = { openedOn: '2024-11-01', rewardProgram: '', notes: '', earningRates: [] };
+  const credit = card.benefits.find(b => b.frequency === 'anniversary')!;
+  credit.usages = ['2025-10-30', '2025-11-02'].map(date => ({ id: date, date, amount: 300, description: 'Travel' }));
+  const key = 'cc-benefit-tracker:cards';
+  browser.localStorage.clear();
+  browser.localStorage.setItem(key, JSON.stringify([card]));
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  try {
+    await act(async () => root.render(createElement(Wallet)));
+    await openCardEditor('Venture X');
+    const input = container.querySelector('.wallet-date-override-fields input');
+    await fillControl(input, '2024-10-30');
+    await submitDate('Venture X');
+    assert.match(container.querySelector('[role="alert"]')!.textContent!, /Travel Credit.*2025-10-30/);
+    assert.equal(browser.localStorage.getItem(key), JSON.stringify([card]));
+    await fillControl(input, '2024-10-31');
+    await submitDate('Venture X');
+    assert.equal(latest[0].details?.anniversaryOn, '2024-10-31');
+    assert.deepEqual(latest[0].benefits.find(b => b.id === credit.id)?.usages, credit.usages);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('an expired cash grant stays editable beside an active grant without inflating balances', async () => {
+  const [card] = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1);
+  const day = (offset: number) => format(addDays(new Date(), offset), 'yyyy-MM-dd');
+  for (const amount of [40, 50]) card.benefits.push(...createWelcomeCertificates({
+    type: 'bilt_cash', quantity: 1, amount, issueDate: day(-20), expirationDate: day(20),
+  }));
+  const key = 'cc-benefit-tracker:cards';
+  browser.localStorage.clear();
+  browser.localStorage.setItem(key, JSON.stringify([card]));
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  const edit = async (value: string) => {
+    await click(container.querySelector('.cash-expiry-button'));
+    await fillControl(container.querySelector('.cash-expiry-form input'), value);
+    await act(async () => container.querySelector('.cash-expiry-form')!.dispatchEvent(new browser.Event('submit', { bubbles: true, cancelable: true })));
+  };
+  try {
+    await act(async () => root.render(createElement(BenefitDashboard, { mode: 'card' })));
+    await edit(day(-1));
+    await act(async () => root.render(createElement(BenefitDashboard, { mode: 'expiry', key: 'expiry' })));
+    assert.equal(container.querySelectorAll('.cash-expiry-button').length, 1);
+    await act(async () => root.render(createElement(BenefitDashboard, { mode: 'card', key: 'reload' })));
+    assert.equal(container.querySelectorAll('.cash-expiry-button').length, 2);
+    assert.match(container.querySelector('.cash-balance-card')!.textContent!, /Expired/);
+    assert.match(container.querySelector('.cash-balance-card .benefit-tile-balance')!.textContent!, /\$50\.00/);
+    await edit(day(20));
+    assert.match(container.querySelector('.cash-balance-card .benefit-tile-balance')!.textContent!, /\$90\.00/);
+    const saved: CreditCard = JSON.parse(browser.localStorage.getItem(key)!)[0];
+    assert.deepEqual(saved.benefits.map(b => b.id), card.benefits.map(b => b.id));
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('tracker group headings are focusable native buttons that announce their open state', async () => {
+  const container = browser.document.createElement('div');
+  browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  let toggles = 0;
+  const render = (isCollapsed: boolean) => act(async () => root.render(createElement(BenefitGroup, {
+    groupKey: 'Travel', benefits: [], isCollapsed, onToggle: () => { toggles++; },
+    isByExpiry: false, showGlobalExpiryDate: true, onToggleExpiry: () => {},
+    onAddUsage: () => {}, onDeleteUsage: () => {}, onUpdateBenefit: () => {},
+  })));
+  try {
+    await render(false);
+    const trigger = container.querySelector('button.group-header')!;
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    trigger.focus();
+    assert.equal(browser.document.activeElement, trigger);
+    await click(trigger);
+    assert.equal(toggles, 1);
+    await render(true);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(browser.document.activeElement, trigger);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

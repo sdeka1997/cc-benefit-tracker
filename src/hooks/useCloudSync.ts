@@ -31,6 +31,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
   const readyUser = useRef<string | null>(null);
   const activeUser = useRef<string | null>(null);
   const saving = useRef<symbol | null>(null);
+  const unresolvedUpload = useRef(false);
   const deviceOwner = useRef<string | null>(null);
   const blocked = useRef(false);
   const snapshotVersion = useRef(0);
@@ -55,6 +56,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       checkStorage.current = watchCheckpoint(localStorage, uid);
     }
     base.current = remote;
+    unresolvedUpload.current = !clearUpload;
     snapshotVersion.current++;
     readyUser.current = uid;
     setWalletReady(true);
@@ -66,6 +68,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     activeUser.current = current?.uid ?? null;
     readyUser.current = null;
     saving.current = null;
+    unresolvedUpload.current = false;
     setServerConfirmed(false);
     base.current = null;
     checkStorage.current = null;
@@ -156,11 +159,13 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
           fail(error);
           return;
         }
-        acceptSnapshot(uid, merged, remote, acknowledged || !saving.current);
+        // The first server snapshot after a reload can predate a pending
+        // commit. Keep the proposal until an echo or a transaction settles it.
+        acceptSnapshot(uid, merged, remote, !upload || acknowledged);
         const offer = findRecovery(uid, remote.cards);
         setRecovery(current => offer ?? unmatched ?? (current?.uid === uid && !current.cards.length ? current : null));
         setSyncError('');
-        setSyncStatus(!saving.current && canonicalJson(merged) === canonicalJson(remote) ? 'synced' : 'loading');
+        setSyncStatus(!saving.current && !unresolvedUpload.current && canonicalJson(merged) === canonicalJson(remote) ? 'synced' : 'loading');
       } catch (error) { fail(error); }
     }, fail);
     return () => { disposed = true; unsubscribe(); };
@@ -170,7 +175,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
     if (!user || !serverConfirmed || readyUser.current !== user.uid || !base.current || blocked.current || persistenceFailed.current) return;
     const local = { cards: localCards, settings };
     if (saving.current) return;
-    if (canonicalJson(local) === canonicalJson(base.current)) { setSyncStatus('synced'); return; }
+    if (!unresolvedUpload.current && canonicalJson(local) === canonicalJson(base.current)) { setSyncStatus('synced'); return; }
     const uid = user.uid;
     setSyncStatus('loading');
     const timer = setTimeout(async () => {
@@ -178,26 +183,56 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       const pending = Symbol();
       saving.current = pending;
       setSyncStatus('loading');
-      const original = base.current;
-      const draft = latest.current;
+      let original = base.current;
       let version = snapshotVersion.current;
       let succeeded = false;
       let remoteSeen = original;
+      const stillActive = () => saving.current === pending && activeUser.current === uid && !blocked.current && !persistenceFailed.current;
+      const guardAttempt = () => {
+        if (!stillActive()) throw new Error('Session changed before saving.');
+        checkCurrent();
+      };
       try {
         checkCurrent();
+        const interrupted = readUpload(localStorage, uid);
+        if (interrupted) {
+          // Establish the outcome before staging another edit. A transaction
+          // writing only metadata serializes with any request from the old page.
+          const settled = await transport.transact(uid, remote => {
+            guardAttempt();
+            version = snapshotVersion.current;
+            return remote;
+          }, original);
+          if (!stillActive()) return;
+          if (!unresolvedUpload.current || (version !== snapshotVersion.current && canonicalJson(base.current) !== canonicalJson(settled))) {
+            // A listener has already advanced the checkpoint. Re-evaluate it.
+            succeeded = true;
+            return;
+          }
+          remoteSeen = settled;
+          const previous = includesUpload(original, settled, interrupted.expected) ? interrupted.draft : original;
+          const reconciled = mergeSyncState(previous, latest.current, settled);
+          acceptSnapshot(uid, reconciled, settled);
+          original = settled;
+          if (canonicalJson(reconciled) === canonicalJson(settled)) {
+            succeeded = true;
+            return;
+          }
+        }
+        const draft = latest.current;
         const committed = await transport.transact(uid, remote => {
-          if (saving.current !== pending || activeUser.current !== uid) throw new Error('Account changed before saving.');
-          checkCurrent();
+          guardAttempt();
           // A refresh while waiting for the transaction read predates this
           // attempt. Only later listener changes can supersede its result.
           version = snapshotVersion.current;
           remoteSeen = remote;
           const expected = mergeSyncState(original, draft, remote);
           stageUpload(localStorage, uid, draft, expected);
+          unresolvedUpload.current = true;
           checkStorage.current = watchCheckpoint(localStorage, uid);
           return expected;
         }, original);
-        if (saving.current !== pending || activeUser.current !== uid || blocked.current || persistenceFailed.current) return;
+        if (!stillActive()) return;
         if (snapshotVersion.current === version ||
             (readUpload(localStorage, uid) && canonicalJson(base.current) === canonicalJson(remoteSeen))) {
           remoteSeen = committed;

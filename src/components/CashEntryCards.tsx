@@ -15,8 +15,9 @@ export function CashEntryCards({ cards, onAddCertificates, onUpdateBenefit }: {
   onUpdateBenefit: BenefitUpdateHandler;
 }) {
   const unlisted = cards.filter(card => {
-    if (isBeforeOpening(card) || isCardClosed(card) || !getCardReference(card)?.supportsCashBalance) return false;
+    if (isBeforeOpening(card) || !getCardReference(card)?.supportsCashBalance) return false;
     const cash = card.benefits.filter(isBiltCash);
+    if (isCardClosed(card) && !cash.some(grant => !grant.isHidden)) return false;
     return !cash.some(grant => !grant.isHidden && isBenefitAvailable(card, grant));
   });
   if (!unlisted.length) return null;
@@ -24,6 +25,6 @@ export function CashEntryCards({ cards, onAddCertificates, onUpdateBenefit }: {
     const cashHistory = card.benefits.filter(isBiltCash);
     const grants = cashHistory.filter(grant => !grant.isHidden).map(grant => ({...grant, cardId: card.id, cashHistory}));
     return <CashBalanceCard key={card.id} account={{name: getCardTitle(card), lastFour: card.details?.lastFour}}
-      grants={grants} onUpdateBenefit={onUpdateBenefit} onAddCash={input => onAddCertificates(card.id, input)} />;
+      grants={grants} onUpdateBenefit={onUpdateBenefit} onAddCash={isCardClosed(card) ? undefined : input => onAddCertificates(card.id, input)} />;
   })}</div>;
 }

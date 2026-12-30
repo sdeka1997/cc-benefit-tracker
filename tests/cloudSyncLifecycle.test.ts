@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import { Window } from 'happy-dom';
 import { createElement, act, useCallback, useLayoutEffect } from 'react';
 import type { User } from 'firebase/auth';
@@ -83,7 +83,11 @@ async function mount(transport: CloudSyncTransport) {
   await act(async () => root.render(createElement(Harness, { transport })));
   return async () => { await act(async () => root.unmount()); node.remove(); failCards = false; failingStorageKey = ''; };
 }
-const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 700)); });
+// Advance the debounce deterministically. Network responses are still controlled
+// separately by the transport, including responses arriving after unmount.
+test.beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }));
+test.afterEach(() => mock.timers.reset());
+const settle = () => act(async () => { mock.timers.tick(700); });
 
 test('reload restores a true cloud preference from the old baseline instead of writing the default false', async () => {
   const base = state(true); seed(base);
@@ -715,4 +719,71 @@ test('a newer server undo after the listener echo wins over a delayed transactio
     assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), initial);
     assert.equal(api.sync.syncStatus, 'synced');
   } finally { await close(); }
+});
+
+for (const outcome of ['listener', 'transaction', 'aborted'] as const) {
+  test(`reload before a pending commit preserves an undo when resolved by ${outcome}`, async () => {
+    const { normalizeCard } = await import('../src/utils/migrationUtils.ts');
+    const initial = auditWallet();
+    initial.cards = JSON.parse(JSON.stringify(initial.cards.map(normalizeCard)));
+    seed(initial);
+    const cloud = fakeCloud(initial);
+    const transact = cloud.transport.transact;
+    let sent!: SyncState;
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    cloud.transport.transact = async (_, update) => {
+      sent = clone(update(clone(initial)));
+      await delayed;
+      return sent;
+    };
+    const close = await mount(cloud.transport);
+    const account = initial.cards[0].id;
+    try {
+      await act(async () => api.wallet.addUsage(account, 'monthly', 20, 'Lunch', '2026-04-02'));
+      await settle();
+      const [usage] = sent.cards[0].benefits[0].usages;
+      await act(async () => api.wallet.deleteUsage(account, 'monthly', usage.id));
+    } finally {
+      await close();
+      cloud.transport.transact = transact;
+    }
+    const finish = await mount(cloud.transport);
+    try {
+      assert.equal(api.wallet.storedCards[0].benefits[0].usages.length, 0);
+      assert.notEqual(api.sync.syncStatus, 'synced');
+      if (outcome !== 'aborted') cloud.setRemote(sent);
+      if (outcome === 'listener') await act(async () => cloud.emit());
+      await settle();
+      assert.equal(api.wallet.storedCards[0].benefits[0].usages.length, 0);
+      assert.equal(cloud.remote.cards[0].benefits[0].usages.length, 0);
+      assert.equal(storage.getItem('cc-benefit-tracker:upload:' + uid), null);
+      assert.equal(api.sync.syncStatus, 'synced');
+      if (outcome === 'aborted') assert.equal(cloud.transactions, 1);
+    } finally { release(); await finish(); }
+  });
+}
+
+test('an edit made during recovery survives alongside a late commit and an unrelated server change', async () => {
+  const { stageUpload } = await import('../src/utils/syncPersistence.ts');
+  const initial = auditWallet();
+  seed(initial);
+  const proposed = auditWallet(true);
+  stageUpload(storage, uid, proposed, proposed);
+  const cloud = fakeCloud(initial, true);
+  cloud.hold();
+  const close = await mount(cloud.transport);
+  try {
+    await settle();
+    assert.equal(cloud.transactions, 1);
+    await act(async () => api.sync.updateSettings({ showGlobalExpiryDate: false }));
+    cloud.setRemote({ ...proposed, cards: [...proposed.cards, card('second')] });
+    await act(async () => cloud.release());
+    await settle();
+    assert.equal(api.sync.syncStatus, 'synced');
+    assert.equal(cloud.remote.settings.showGlobalExpiryDate, false);
+    assert.equal(cloud.remote.cards[0].benefits[0].usages.length, 0);
+    assert.equal(cloud.remote.cards[1].id, 'second');
+    assert.deepEqual(api.wallet.storedCards, cloud.remote.cards);
+  } finally { cloud.release(); await close(); }
 });

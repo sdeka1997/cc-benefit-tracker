@@ -67,18 +67,16 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
 
   return (
     <div style={{ marginBottom: '2rem' }}>
-      <div className="group-header" style={{ justifyContent: 'space-between', display: 'flex', width: '100%' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer' }} onClick={onToggle}>
-          {isCollapsed ? <ChevronDown size={20} /> : <ChevronUp size={20} />}
-          <span style={{ textTransform: 'capitalize', fontWeight: 'bold' }}>{groupName}</span>
-          {groupKey !== EXPIRY_GROUPS.FULLY_USED && benefits.some(b => !b.unit || b.unit === '$') && (
-            <span className="badge" style={{ backgroundColor: 'var(--status-green)', color: 'var(--text-main)', border: 'none', fontWeight: 'bold' }}>
-              ${groupRemaining.toFixed(2)} remaining
-            </span>
-          )}
-        </div>
-      </div>
-      
+      <button type="button" className="group-header" aria-expanded={!isCollapsed} onClick={onToggle}>
+        {isCollapsed ? <ChevronDown aria-hidden="true" size={20} /> : <ChevronUp aria-hidden="true" size={20} />}
+        <strong>{groupName}</strong>
+        {groupKey !== EXPIRY_GROUPS.FULLY_USED && benefits.some(b => !b.unit || b.unit === '$') && (
+          <span className="badge" style={{ backgroundColor: 'var(--status-green)', color: 'var(--text-main)', border: 'none' }}>
+            ${groupRemaining.toFixed(2)} remaining
+          </span>
+        )}
+      </button>
+
       {!isCollapsed && (
         <div className="benefit-group-content">
           {groupKey === 'Travel' ? <>
