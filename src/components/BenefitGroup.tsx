@@ -1,3 +1,4 @@
+import { TRAVEL_CATEGORIES } from '../constants';
 import { IndependentCardGrid } from './IndependentCardGrid';
 import type { BenefitUpdateHandler } from '../utils/benefitUpdates';
 import React from 'react';
@@ -87,7 +88,7 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
       {!isCollapsed && (
         <div className="benefit-group-content">
           {groupName === 'Travel' ? <>
-            {['Air Travel', 'Lodging', 'Travel Credit'].map(subCat => {
+            {TRAVEL_CATEGORIES.map(subCat => {
               const subBenefits = benefits.filter(b => b.category === subCat);
               if (!subBenefits.length) return null;
               return <section key={subCat}>

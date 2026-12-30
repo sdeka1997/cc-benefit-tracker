@@ -1,3 +1,4 @@
+import { calculateLifetimeUsedAmount } from './usageLedger';
 import { endOfDay, parseISO, startOfDay } from 'date-fns';
 import type { Benefit, BenefitUsage } from '../types/index';
 
@@ -6,7 +7,8 @@ export function isBiltCash(benefit: Benefit): boolean {
 }
 
 export function cashRemaining(grant: Benefit): number {
-  return Math.max(0, Math.round((grant.totalAmount - grant.usages.reduce((sum, usage) => sum + usage.amount, 0)) * 100) / 100);
+  if (!Number.isFinite(grant.totalAmount) || grant.totalAmount <= 0) return 0;
+  return Math.max(0, Math.round((grant.totalAmount - calculateLifetimeUsedAmount(grant)) * 100) / 100);
 }
 
 export function cashAvailableOn(grant: Benefit, date = new Date()): boolean {

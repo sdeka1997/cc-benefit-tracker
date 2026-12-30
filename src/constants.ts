@@ -1,5 +1,3 @@
-import type { ResetFrequency, PeriodType } from './types/index';
-
 export const STATUS_COLORS = {
   DANGER: 'var(--danger)',
   WARNING: 'var(--warning)',
@@ -28,42 +26,6 @@ export const BENEFIT_NAMES = {
   ALASKA_LOUNGE_PASSES: 'Alaska Lounge Passes',
   ALASKA_WIFI_PASSES: 'Alaska Inflight Wi-Fi Passes',
 } as const;
-
-export interface BenefitConfiguration {
-  defaultAmount?: number;
-  frequency?: ResetFrequency;
-  periodType?: PeriodType;
-  unit?: string;
-  resetIntervalMonths?: number;
-  displayMode?: 'remaining' | 'spent';
-  hideTotalInSubheader?: boolean;
-}
-
-export const BENEFIT_CONFIGS: Record<string, BenefitConfiguration> = {
-  [BENEFIT_NAMES.GLOBAL_ENTRY]: {
-    defaultAmount: 120,
-    frequency: 'interval',
-    periodType: 'rolling',
-    resetIntervalMonths: 48,
-    unit: '$'
-  },
-  [BENEFIT_NAMES.COMPANION_AWARD]: {
-    defaultAmount: 1,
-    frequency: 'anniversary',
-    periodType: 'rolling',
-    resetIntervalMonths: 12,
-    unit: 'passes'
-  },
-  [BENEFIT_NAMES.TRAVEL_CREDIT]: {
-    frequency: 'anniversary',
-    periodType: 'rolling',
-    resetIntervalMonths: 12,
-    unit: '$'
-  },
-  [BENEFIT_NAMES.HOTEL_CREDIT]: {
-    unit: '$'
-  }
-};
 
 export const DEFAULT_INTERVALS = {
   GLOBAL_ENTRY: 48,
@@ -97,19 +59,7 @@ export const EXPIRY_ORDER = [
   EXPIRY_GROUPS.FULLY_USED,
 ];
 
-export interface ResetTypeOption {
-  id: string;
-  label: string;
-  frequency: ResetFrequency;
-  periodType: PeriodType;
-  hasInterval?: boolean;
-}
 
-export const RESET_TYPES: ResetTypeOption[] = [
-  { id: 'calendar_monthly', label: 'Monthly', frequency: 'monthly', periodType: 'calendar' },
-  { id: 'calendar_quarterly', label: 'Quarterly', frequency: 'quarterly', periodType: 'calendar' },
-  { id: 'calendar_semi_annually', label: 'Semi-Annual', frequency: 'semi_annually', periodType: 'calendar' },
-  { id: 'calendar_annually', label: 'Annual', frequency: 'annually', periodType: 'calendar' },
-  { id: 'rolling_anniversary', label: 'Anniversary', frequency: 'anniversary', periodType: 'rolling' },
-  { id: 'rolling_interval', label: 'Interval', frequency: 'interval', periodType: 'rolling', hasInterval: true },
-];
+export const TRAVEL_CATEGORIES = ['Air Travel', 'Lodging', 'Travel Credit'] as const;
+
+export const ENTRY_LIMITS = { cardCopies: 20, certificates: 20 } as const;

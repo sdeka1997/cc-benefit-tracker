@@ -1,3 +1,4 @@
+import { ENTRY_LIMITS } from '../constants';
 import { CERTIFICATE_TYPES } from '../data/certificateTypes';
 import { Disclosure } from './Disclosure';
 import { useState } from 'react';
@@ -30,7 +31,7 @@ export function AddWelcomeCertificates({ onAdd, types = ['free_night', 'nightly_
       {error && <p className="wallet-form-error" role="alert">{error}</p>}
       {types.length > 1 && <label className="certificate-type-field">Award type<select value={type} onChange={event => setType(event.target.value as AwardType)}>{types.map(type=><option key={type} value={type}>{CERTIFICATE_TYPES[type].label}</option>)}</select></label>}
       <div className={`certificate-fields ${type !== 'free_night' ? 'certificate-fields-no-points' : ''}`}>
-        {type !== 'bilt_cash' && <label>Quantity<input type="number" min={1} max={20} step={1} required value={quantity} onChange={event => { setQuantity(event.target.value); setSaved(false); }} /></label>}
+        {type !== 'bilt_cash' && <label>Quantity<input type="number" min={1} max={ENTRY_LIMITS.certificates} step={1} required value={quantity} onChange={event => { setQuantity(event.target.value); setSaved(false); }} /></label>}
         {type === 'bilt_cash' && <label>Amount received<input type="number" min="0.01" step="0.01" required value={cashAmount} onChange={e => setCashAmount(e.target.value)} /></label>}
         {type === 'bilt_cash' && <label>Received on<input type="date" required value={issuedOn} onChange={e => { setIssuedOn(e.target.value); if (feeDateToISO(e.target.value)) setExpiry(format(endOfMonth(addMonths(parseISO(e.target.value), 12)), 'yyyy-MM-dd')); }} /></label>}
         {type === 'free_night' && <label>Points per night<input type="number" min={1} step={1} required placeholder="e.g. 50,000" value={pointLimit} onChange={event => { setPointLimit(event.target.value); setSaved(false); }} /></label>}

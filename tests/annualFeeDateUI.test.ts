@@ -28,7 +28,7 @@ function Wallet() {
   return createElement(ProfileView, {
     cards: state.cards, onUpdateCardDetails: state.updateCardDetails, onDeleteCard: state.deleteCard,
     onCloseCard: state.closeCard, onReopenCard: state.reopenCard,
-    onAddBenefit: state.addBenefit, onAddCertificates: state.addCertificates, onUpdateBenefit: state.updateBenefit, setIsModalOpen: () => {},
+    onAddCertificates: state.addCertificates, onUpdateBenefit: state.updateBenefit, setIsModalOpen: () => {},
   });
 }
 

@@ -6,7 +6,7 @@ import type { CardDetails, CreditCard } from '../types/index';
 import { getCardDetails, getCardReference, sameEarningRates, CARD_DETAILS_VERIFIED } from '../data/cardDetails';
 import { annualFeeDateInput } from '../utils/annualFeeDate';
 import { getManagedBenefits } from '../utils/cardStatus';
-import { getDisplayCardName } from '../utils/stringUtils';
+import { accountSuffix, getDisplayCardName } from '../utils/stringUtils';
 import { trackedPerkCount, isBiltCash } from '../utils/cashBalances';
 import { OpeningDateField } from './OpeningDateField';
 
@@ -28,6 +28,7 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
   const details = getCardDetails(card);
   const reference = getCardReference(card);
   const name = getDisplayCardName(card.name, card.issuer);
+  const suffix = accountSuffix(details.lastFour);
   const visibleBenefits = trackedPerkCount(getManagedBenefits(card).filter(benefit => !isBiltCash(benefit)));
   const closeDetails = () => { setExpanded(false); setEditing(null); setSaved(false); };
   useEffect(() => {
@@ -53,7 +54,7 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
   return <>
     <div className="wallet-card-intro"><CardArtwork card={card} /><div className="wallet-card-heading">
       <div className="wallet-eyebrow">{card.issuer} <span className={`wallet-status ${card.closedDate ? 'closed' : ''}`}>{card.closedDate ? 'Closed' : 'Active'}</span></div>
-      <h3>{details.nickname || name}{details.lastFour && /^\d{4}$/.test(details.lastFour) && <span className="wallet-inline-last-four"> (...{details.lastFour})</span>}</h3>{details.nickname && <p>{name}</p>}
+      <h3>{details.nickname || name}{suffix && <span className="wallet-inline-last-four">{suffix}</span>}</h3>{details.nickname && <p>{name}</p>}
       <p>{details.rewardProgram || 'Rewards program not set'}</p>
       <p className="wallet-compact-facts"><strong>${card.annualFeeAmount.toLocaleString()}/yr</strong><span>·</span>{card.benefits.length === 0 ? 'Reference only' : `${visibleBenefits} tracked ${visibleBenefits === 1 ? 'perk' : 'perks'}`}</p>
     </div></div>
@@ -73,7 +74,7 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
       if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget) && last) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last && first) { event.preventDefault(); first.focus(); }
     }}>
-      {expanded && <header className="wallet-modal-header"><div className="wallet-modal-identity"><CardArtwork card={card} /><div><p className="wallet-eyebrow">{card.issuer} · {card.closedDate ? 'Closed' : 'Active'}</p><h2 id={`${panelId}-title`}>{details.nickname || name}{details.lastFour && /^\d{4}$/.test(details.lastFour) && <span> (...{details.lastFour})</span>}</h2><p>{details.rewardProgram || 'Rewards program not set'} · ${card.annualFeeAmount.toLocaleString()}/yr</p></div></div><div className="wallet-modal-actions"><button type="button" className="wallet-text-button" onClick={() => beginEdit('card')}><Pencil size={14} /> Edit card</button><button type="button" className="wallet-modal-close" aria-label="Close card details" onClick={closeDetails}><X size={20} /></button></div></header>}
+      {expanded && <header className="wallet-modal-header"><div className="wallet-modal-identity"><CardArtwork card={card} /><div><p className="wallet-eyebrow">{card.issuer} · {card.closedDate ? 'Closed' : 'Active'}</p><h2 id={`${panelId}-title`}>{details.nickname || name}{suffix && <span>{suffix}</span>}</h2><p>{details.rewardProgram || 'Rewards program not set'} · ${card.annualFeeAmount.toLocaleString()}/yr</p></div></div><div className="wallet-modal-actions"><button type="button" className="wallet-text-button" onClick={() => beginEdit('card')}><Pencil size={14} /> Edit card</button><button type="button" className="wallet-modal-close" aria-label="Close card details" onClick={closeDetails}><X size={20} /></button></div></header>}
       <div className="wallet-modal-body">
       {saveError && <p className="wallet-form-error" role="alert">{saveError}</p>}
       {editing === 'card' && <form className="wallet-editor wallet-card-editor" aria-label={`Edit ${name}`} onSubmit={event => {
@@ -95,7 +96,7 @@ export function CardOverview({ card, onSave, children, accountActions }: { card:
       {!!card.reviewIssues?.length && <Disclosure className="wallet-data-review" label="Saved details to review" count={card.reviewIssues.length}><ul>{card.reviewIssues.map((issue,index)=><li key={`${issue.code}:${issue.benefitId ?? index}`}>{issue.message}</li>)}</ul></Disclosure>}
       {saved && <p role="status" className="wallet-muted">Changes saved.</p>}
       <div className="wallet-section-heading"><h4>Earning rates</h4>{editing !== 'rates' && <button type="button" className="wallet-text-button" onClick={() => beginEdit('rates')}>Customize rates</button>}</div>
-      {editing !== 'rates' && reference && details.earningRatesSource === 'custom' && !sameEarningRates(details.earningRates, reference.earningRates) && <p className="wallet-muted">Published rates differ from your saved rates. <button type="button" className="wallet-text-button" onClick={() => beginEdit('rates')}>Review published rates</button></p>}
+      {editing !== 'rates' && reference && details.earningRatesSource !== 'published' && !sameEarningRates(details.earningRates, reference.earningRates) && <p className="wallet-muted">Published rates differ from your saved rates. <button type="button" className="wallet-text-button" onClick={() => beginEdit('rates')}>Review published rates</button></p>}
       {editing === 'rates' ? <form className="wallet-editor wallet-earning-editor" aria-label={`Customize rates for ${name}`} onChange={() => setUsePublishedRates(false)} onSubmit={event => {
         event.preventDefault();
         try {

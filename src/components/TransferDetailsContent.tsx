@@ -1,3 +1,4 @@
+import { formatSavedDate as dateLabel } from '../utils/formatUtils';
 import { Disclosure } from './Disclosure';
 import { ArrowRight, Check, ExternalLink } from 'lucide-react';
 import { TRANSFER_PROGRAMS, TRANSFERS_VERIFIED_ON } from '../data/transferPartners';
@@ -17,7 +18,6 @@ interface Props {
   onChooseTier: (change: Partial<TransferPreferences>) => void;
 }
 const number = (value: number) => value.toLocaleString('en-US');
-const dateLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 export function TransferDetailsContent({ partner, route, preferences, date, amount, mode, readOnly, onChooseTier }: Props) {
   const program = TRANSFER_PROGRAMS.find(item => item.id === route.program)!;

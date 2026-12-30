@@ -1,3 +1,4 @@
+import { RESET_FREQUENCIES, WALLET_SCHEMA_VERSION } from '../types/index';
 import { legacyCatalogMetadata } from './legacyCatalogMetadata';
 import { savedDate } from './dateUtils';
 import type { Benefit, CreditCard, DataReviewIssue, ResetFrequency } from '../types/index';
@@ -5,7 +6,6 @@ import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
 import { withAccountBenefitRules } from './benefitRules';
 import { catalogConfiguration, reconcileConfiguration } from './catalogConfiguration';
 
-export const DATA_SCHEMA_VERSION = 3;
 const CALENDAR_FREQUENCIES = new Set(['monthly', 'quarterly', 'semi_annually', 'annually']);
 
 /** Structural legacy migration only. Labels never determine financial behavior. */
@@ -33,10 +33,10 @@ export const normalizeCard = (card: CreditCard): CreditCard => {
   const issues: DataReviewIssue[] = [];
   const annualFeeDate = card.annualFeeDate || legacy.anniversaryDate || '';
   const confirmed = !!annualFeeDate && (card.isAnnualFeeDateSet ?? legacy.isAnniversarySet ?? true);
-  const stored = (card.benefits ?? []).map(benefit => normalizeBenefit((card.dataSchemaVersion ?? 0) < DATA_SCHEMA_VERSION ? legacyCatalogMetadata(card.templateId || card.id, benefit) : benefit));
-  const matched = new Set<string>();
+  const stored = (card.benefits ?? []).map(benefit => normalizeBenefit((card.dataSchemaVersion ?? 0) < WALLET_SCHEMA_VERSION ? legacyCatalogMetadata(card.templateId || card.id, benefit) : benefit));
+  const matched = new Set<Benefit>();
   const result: Benefit[] = [];
-  const isLegacy = (card.dataSchemaVersion ?? 0) < DATA_SCHEMA_VERSION;
+  const isLegacy = (card.dataSchemaVersion ?? 0) < WALLET_SCHEMA_VERSION;
   if (template) for (const published of template.benefits) {
     const candidates = stored.filter(benefit => !benefit.isCustom && !(benefit.requiresIssuance && !benefit.manualOnly) && (
       benefit.catalogBenefitId ? benefit.catalogBenefitId === published.catalogBenefitId
@@ -44,12 +44,12 @@ export const normalizeCard = (card: CreditCard): CreditCard => {
     ));
     if (candidates.length > 1) {
       issues.push({ code: 'catalog-ambiguous', message: `${published.name}: multiple saved records match. They have been kept separately; choose which is the recurring benefit.` });
-      for (const benefit of candidates) { matched.add(benefit.id); result.push(benefit); }
+      for (const benefit of candidates) { matched.add(benefit); result.push(benefit); }
       continue;
     }
     const saved = candidates[0];
     if (saved) {
-      matched.add(saved.id);
+      matched.add(saved);
       const merged = reconcileConfiguration(saved, published);
       // Compatibility for already confirmed catalog awards. Never assign a year
       // or source here: those require an explicit confirmation by the user.
@@ -65,13 +65,13 @@ export const normalizeCard = (card: CreditCard): CreditCard => {
     }
   }
   for (const benefit of stored) {
-    if (matched.has(benefit.id)) continue;
+    if (matched.has(benefit)) continue;
     const retired = !!template && !!benefit.catalogBenefitId && !template.benefits.some(published => published.catalogBenefitId === benefit.catalogBenefitId);
     result.push({ ...benefit, ...(retired ? { catalogRetired: true } : {}) });
     if (retired || (template && !benefit.isCustom && !benefit.requiresIssuance && !benefit.catalogBenefitId)) issues.push({ code: 'unlinked-benefit', benefitId: benefit.id, message: `${benefit.name}: this saved benefit has no current catalog match. It is retained with its saved rules.` });
   }
   for (const benefit of result) {
-    if (!['monthly','quarterly','semi_annually','annually','anniversary','interval'].includes(benefit.frequency)) issues.push({code:'unknown-frequency',benefitId:benefit.id,message:`${benefit.name}: confirm its reset schedule. The saved schedule is unchanged.`});
+    if (!RESET_FREQUENCIES.includes(benefit.frequency)) issues.push({code:'unknown-frequency',benefitId:benefit.id,message:`${benefit.name}: confirm its reset schedule. The saved schedule is unchanged.`});
     if (benefit.frequency === 'interval' && (!Number.isInteger(benefit.resetIntervalMonths) || benefit.resetIntervalMonths! <= 0)) issues.push({code:'invalid-interval',benefitId:benefit.id,message:`${benefit.name}: confirm its reimbursement interval.`});
     if (new Set(benefit.usages.map(usage=>usage.id)).size !== benefit.usages.length) issues.push({code:'duplicate-usage-id',benefitId:benefit.id,message:`${benefit.name}: some history entries share an identifier. They are preserved; resolve the duplicate before editing.`});
     if (!Number.isFinite(benefit.totalAmount) || benefit.totalAmount <= 0) issues.push({code:'invalid-allowance',benefitId:benefit.id,message:`${benefit.name}: the saved allowance is invalid. Enter the actual allowance.`});
@@ -92,7 +92,7 @@ export const normalizeCard = (card: CreditCard): CreditCard => {
   return {
     ...card,
     templateId: card.templateId ?? template?.id,
-    dataSchemaVersion: DATA_SCHEMA_VERSION,
+    dataSchemaVersion: WALLET_SCHEMA_VERSION,
     annualFeeDate,
     isAnnualFeeDateSet: confirmed,
     reviewIssues: issues,

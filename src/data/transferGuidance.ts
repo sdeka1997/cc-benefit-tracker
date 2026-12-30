@@ -15,7 +15,7 @@ export interface TransferValueGuidance {
 export const VALUE_LABELS: Record<ValueTone, string> = {
   high: 'Strong value', mixed: 'Situational value', low: 'Usually poor value', unrated: 'Not assessed',
 };
-export const GUIDANCE_REVIEWED_ON = '2026-12-24';
+// Research reviewed December 24, 2026.
 const source = (title: string, url: string): TransferSource => ({ title, url });
 const amexReview = source('NerdWallet · Amex redemption uses and limitations', 'https://www.nerdwallet.com/travel/learn/the-best-amex-transfer-partners-and-ones-to-avoid');
 const chaseReview = source('NerdWallet · Chase redemption comparisons', 'https://www.nerdwallet.com/travel/learn/ranking-the-chase-transfer-partners');

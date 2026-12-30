@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { Trash2, ChevronDown, ChevronUp, History, Plus, X as CloseIcon, Check, Calendar, AlertCircle } from 'lucide-react';
-import { format, parseISO } from 'date-fns';
+import { format } from 'date-fns';
 import { benefitHistory } from '../utils/benefitHistory';
 import type { Benefit } from '../types/index';
 import { getStatusColor } from '../utils/dateUtils';
-import { getDisplayBenefitName, getAwardTitle } from '../utils/stringUtils';
-import { formatBenefitValue, getBenefitScheduleLabel } from '../utils/formatUtils';
-import { calculateBenefitMetrics, needsAnniversaryDate } from '../utils/benefitMetrics';
+import { getAwardTitle } from '../utils/stringUtils';
+import { formatBenefitValue, getBenefitScheduleLabel, formatSavedDate } from '../utils/formatUtils';
+import { calculateBenefitMetrics } from '../utils/benefitMetrics';
 import { MinimalButton } from './MinimalButton';
-import { STATUS_COLORS, BENEFIT_CONFIGS } from '../constants';
+import { STATUS_COLORS } from '../constants';
 import { benefitDateNeeded, annualCertificateExpirationNeeded } from '../utils/benefitRules';
 
 interface BenefitItemProps {
@@ -21,14 +21,14 @@ interface BenefitItemProps {
   hideAddButton?: boolean;
 }
 
-export const BenefitItem: React.FC<BenefitItemProps> = ({ 
-  benefit, 
-  onAddUsage, 
-  onDeleteUsage, 
+export const BenefitItem: React.FC<BenefitItemProps> = ({
+  benefit,
+  onAddUsage,
+  onDeleteUsage,
   onUpdateBenefit,
-  annualFeeDate, 
-  hideBorder, 
-  hideAddButton 
+  annualFeeDate,
+  hideBorder,
+  hideAddButton
 }) => {
   const [error, setError] = useState('');
   const [quickAmount, setQuickAmount] = useState<string>('');
@@ -47,8 +47,6 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
   const { currentUsedAmount, remaining, remainingPercent, percent, expiryDate } = metrics;
 
   const isMonetary = !benefit.unit || benefit.unit === '$';
-  const displayName = getDisplayBenefitName(benefit.name);
-  const config = BENEFIT_CONFIGS[displayName];
 
   const handleAdd = () => {
     const amount = parseFloat(quickAmount);
@@ -56,7 +54,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
       // Parse the local date string (YYYY-MM-DD) correctly to avoid UTC timezone shifts
       const [year, month, day] = usageDate.split('-').map(Number);
       const localDate = new Date(year, month - 1, day, 12, 0, 0); // Set to noon local time
-      
+
       try { onAddUsage(benefit.id, amount, description || 'Manual entry', localDate.toISOString()); setError(''); } catch (failure) { setError((failure as Error).message); return; }
       setQuickAmount('');
       setDescription('');
@@ -66,14 +64,14 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
   };
 
   const subHeaderParts = [
-    config?.hideTotalInSubheader ? null : formatBenefitValue(benefit.totalAmount, benefit.unit),
+    formatBenefitValue(benefit.totalAmount, benefit.unit),
     getBenefitScheduleLabel(benefit),
     benefit.category?.toLowerCase()
   ].filter(Boolean);
 
   const needsInfo = benefitDateNeeded(benefit);
   const needsExpiration = annualCertificateExpirationNeeded(benefit);
-  const hasEditableExpiry = needsAnniversaryDate(benefit) && (!!benefit.requiresIssuance || !!benefit.isExpirationSet || !benefit.accountAnniversary || needsExpiration);
+  const hasEditableExpiry = benefit.frequency === 'anniversary' && (!!benefit.requiresIssuance || !!benefit.isExpirationSet || !benefit.accountAnniversary || needsExpiration);
 
   return (
     <div className="benefit-item" style={hideBorder ? { borderTop: 'none', marginTop: 0, paddingTop: 0 } : {}}>
@@ -86,20 +84,20 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
                 {isEditingExpiration || !benefit.isExpirationSet ? (
                   <>
                     <Calendar size={14} color="var(--text-muted)" />
-                    <input 
-                      type="date" 
-                      value={tempExpirationDate} 
+                    <input
+                      type="date"
+                      value={tempExpirationDate}
                       onChange={e => setTempExpirationDate(e.target.value)}
-                      style={{ 
-                        height: '20px', 
-                        padding: '0 4px', 
-                        fontSize: '0.65rem', 
-                        borderRadius: '4px', 
+                      style={{
+                        height: '20px',
+                        padding: '0 4px',
+                        fontSize: '0.65rem',
+                        borderRadius: '4px',
                         border: `1px solid ${needsInfo ? 'var(--warning)' : 'var(--border-color)'}`,
                       }}
                       autoFocus={isEditingExpiration}
                     />
-                    <button 
+                    <button
                       onClick={() => {
                         if (!tempExpirationDate || !onUpdateBenefit) return;
                         try {
@@ -113,12 +111,13 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
                       <Check size={14} />
                     </button>
                     {benefit.isExpirationSet && (
-                      <button 
+                      <button
                         onClick={() => {
                           if (!onUpdateBenefit) return;
-                          onUpdateBenefit(benefit.id, { expirationDate: '', isExpirationSet: false });
-                          setTempExpirationDate('');
-                          setIsEditingExpiration(false);
+                          try {
+                            onUpdateBenefit(benefit.id, { expirationDate: '', isExpirationSet: false });
+                            setError(''); setTempExpirationDate(''); setIsEditingExpiration(false);
+                          } catch (failure) { setError((failure as Error).message); }
                         }}
                         style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px', display: 'flex', alignItems: 'center' }}
                         title="Clear Expiration Date"
@@ -128,7 +127,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
                     )}
                   </>
                 ) : (
-                  <MinimalButton 
+                  <MinimalButton
                     onClick={() => {
                       setIsEditingExpiration(true);
                       setTempExpirationDate(benefit.expirationDate ? benefit.expirationDate.split('T')[0] : '');
@@ -149,13 +148,13 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
       </div>
 
       {needsInfo && (
-        <div style={{ 
-          display: 'flex', 
-          alignItems: 'center', 
-          gap: '6px', 
-          backgroundColor: 'rgba(245, 158, 11, 0.1)', 
-          padding: '4px 8px', 
-          borderRadius: '4px', 
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
+          backgroundColor: 'rgba(245, 158, 11, 0.1)',
+          padding: '4px 8px',
+          borderRadius: '4px',
           marginTop: '8px',
           border: '1px solid rgba(245, 158, 11, 0.2)'
         }}>
@@ -169,18 +168,18 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
 
       {error && <p role="alert" className="wallet-form-error">{error}</p>}
       <div className="progress-container" style={{ marginTop: '12px' }}>
-        <div 
-          className="progress-bar" 
-          style={{ 
-            width: `${percent}%`, 
+        <div
+          className="progress-bar"
+          style={{
+            width: `${percent}%`,
             background: getStatusColor(metrics.daysLeft, metrics.isFullyUsed)
-          }} 
+          }}
         />
       </div>
 
       {!hideAddButton && !needsInfo && showAddForm && (
         <div style={{ display: 'flex', gap: '6px', marginTop: '10px', padding: '8px', background: '#f8fafc', borderRadius: '4px', border: '1px solid var(--border-color)', alignItems: 'center' }}>
-          <input 
+          <input
             type="date"
             max={format(new Date(), 'yyyy-MM-dd')}
             value={usageDate}
@@ -188,18 +187,18 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
             style={{ width: '110px', padding: '4px 6px', fontSize: '0.8rem', borderRadius: '4px', border: '1px solid var(--border-color)' }}
             autoFocus
           />
-          <input 
-            type="number" 
+          <input
+            type="number"
             min="0.01"
             max={remaining}
             step="any"
-            placeholder={isMonetary ? "$" : "#"} 
+            placeholder={isMonetary ? "$" : "#"}
             value={quickAmount}
             onChange={(e) => setQuickAmount(e.target.value)}
             style={{ width: '60px', padding: '4px 6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid var(--border-color)' }}
           />
-          <input 
-            placeholder="Note" 
+          <input
+            placeholder="Note"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             style={{ flex: 1, padding: '4px 6px', fontSize: '0.85rem', borderRadius: '4px', border: '1px solid var(--border-color)' }}
@@ -212,16 +211,16 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
           </MinimalButton>
         </div>
       )}
-      
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <button 
+          <button
             onClick={() => setShowHistory(!showHistory)}
-            style={{ 
-              background: 'none', 
-              border: 'none', 
-              color: 'var(--primary)', 
-              fontSize: '0.75rem', 
+            style={{
+              background: 'none',
+              border: 'none',
+              color: 'var(--primary)',
+              fontSize: '0.75rem',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -232,13 +231,13 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
             <History size={14} />
             {visibleHistory.length} {visibleHistory.length === 1 ? 'entry' : 'entries'} {showHistory ? <ChevronUp size={12}/> : <ChevronDown size={12}/>}
           </button>
-          
+
           {!hideAddButton && !needsInfo && (
-            <button 
-              onClick={() => setShowAddForm(!showAddForm)} 
-              style={{ 
-                background: 'none', 
-                border: 'none', 
+            <button
+              onClick={() => setShowAddForm(!showAddForm)}
+              style={{
+                background: 'none',
+                border: 'none',
                 color: showAddForm ? 'var(--primary)' : 'var(--text-muted)',
                 display: 'flex',
                 alignItems: 'center',
@@ -256,9 +255,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
           )}
         </div>
         <div style={{ fontSize: '0.75rem', textAlign: 'right', color: remainingPercent < 10 ? STATUS_COLORS.DANGER : STATUS_COLORS.MUTED, fontWeight: '500' }}>
-          {needsInfo ? 'Date needed' : benefit.redemptionMode === 'single_use' && metrics.isFullyUsed ? `Used · ${formatBenefitValue(currentUsedAmount, benefit.unit)} saved` : config?.displayMode === 'spent'
-            ? `${formatBenefitValue(currentUsedAmount, benefit.unit)} spent`
-            : (remaining > 0 ? `${formatBenefitValue(remaining, benefit.unit)} remaining` : 'Fully used!')}
+          {needsInfo ? 'Date needed' : benefit.redemptionMode === 'single_use' && metrics.isFullyUsed ? `Used · ${formatBenefitValue(currentUsedAmount, benefit.unit)} saved` : (remaining > 0 ? `${formatBenefitValue(remaining, benefit.unit)} remaining` : 'Fully used!')}
         </div>
       </div>
 
@@ -273,9 +270,9 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
               <div key={usage.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontWeight: '500' }}>{formatBenefitValue(usage.amount, benefit.unit)} - {usage.description}</div>
-                  <div style={{ color: STATUS_COLORS.MUTED, fontSize: '0.65rem' }}>{parseISO(usage.date).toLocaleDateString()}</div>
+                  <div style={{ color: STATUS_COLORS.MUTED, fontSize: '0.65rem' }}>{formatSavedDate(usage.date, 'P', 'Invalid date — review')}</div>
                 </div>
-                <MinimalButton onClick={() => onDeleteUsage(benefit.id, usage.id)} color={STATUS_COLORS.DANGER} title="Delete Entry">
+                <MinimalButton onClick={() => { try { onDeleteUsage(benefit.id, usage.id); setError(''); } catch (failure) { setError((failure as Error).message); } }} color={STATUS_COLORS.DANGER} title="Delete Entry">
                   <Trash2 size={12} />
                 </MinimalButton>
               </div>

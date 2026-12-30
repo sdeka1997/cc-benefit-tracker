@@ -55,7 +55,7 @@ export function mergeSyncState(base: SyncState, local: SyncState, remote: SyncSt
 }
 
 /** A concurrent merge must not spend one certificate or coupon twice. */
-export function assertNewUsages(before: CreditCard[], after: CreditCard[]): void {
+function assertNewUsages(before: CreditCard[], after: CreditCard[]): void {
   for (const raw of after) {
     const card = normalizeCard(raw);
     for (const benefit of card.benefits ?? []) {

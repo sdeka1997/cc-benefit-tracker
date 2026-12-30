@@ -1,11 +1,11 @@
 import type { Benefit } from '../types/index.ts';
 import { isBiltCash } from './cashBalances';
 
-export function cashGroupKey(benefit: Benefit & { cardId: string }): string | null {
+function cashGroupKey(benefit: Benefit & { cardId: string }): string | null {
   return isBiltCash(benefit) ? JSON.stringify([benefit.cardId, 'bilt_cash']) : null;
 }
 
-/** Legacy labels are read only as a fallback; new records store an explicit numeric limit. */
+/** Only explicit numeric metadata determines a certificate value. */
 export function getCertificatePointLimit(benefit: Benefit): number | null {
   if (benefit.certificatePointLimit !== undefined) return Number.isInteger(benefit.certificatePointLimit) && benefit.certificatePointLimit > 0 ? benefit.certificatePointLimit : null;
   return null;
@@ -13,9 +13,12 @@ export function getCertificatePointLimit(benefit: Benefit): number | null {
 
 export function certificateGroupKey(benefit: Benefit & { cardId: string }): string | null {
   if (benefit.certificateType === 'companion_fare' && benefit.requiresIssuance) return JSON.stringify([benefit.cardId, 'companion_fare', benefit.certificateCashPrice ?? null]);
-  if (benefit.certificateType === 'companion_award' && benefit.requiresIssuance) return JSON.stringify([benefit.cardId, 'companion_award', getCertificatePointLimit(benefit)]);
+  if (benefit.certificateType === 'companion_award' && benefit.requiresIssuance) {
+    const points = getCertificatePointLimit(benefit);
+    return points ? JSON.stringify([benefit.cardId, 'companion_award', points]) : null;
+  }
   if (benefit.certificateType === 'nightly_upgrade' && benefit.requiresIssuance) return JSON.stringify([benefit.cardId, 'nightly_upgrade']);
-  if (benefit.unit !== 'nights' || !benefit.requiresIssuance) return null;
+  if (benefit.certificateType !== 'free_night' || !benefit.requiresIssuance) return null;
   const points = getCertificatePointLimit(benefit);
   return points ? JSON.stringify([benefit.cardId, points]) : null;
 }

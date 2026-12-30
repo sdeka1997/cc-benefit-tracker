@@ -49,3 +49,34 @@ test('sequential mutations in one React batch retain all history and reject a du
     assert.equal(JSON.parse(browser.localStorage.getItem(key)!)[0].benefits[0].usages.length,2);
   }finally{await unmount();}
 });
+
+test('adding catalog selections uses the latest wallet rather than the picker’s earlier render', async () => {
+  browser.localStorage.clear(); browser.localStorage.setItem(key, JSON.stringify(wallet()));
+  const unmount = await mount();
+  try {
+    const addFromEarlierRender = api.addCards;
+    const concurrent = { ...wallet()[0], id: 'remote-added', name: 'Remote account' };
+    await act(async () => api.setStoredCards([...api.storedCards, concurrent]));
+    await act(async () => addFromEarlierRender({ 'chase-ink-unlimited': 1 }));
+    assert.equal(api.storedCards.length, 3);
+    assert(api.storedCards.some(card => card.id === 'remote-added'));
+    assert.equal(api.storedCards.filter(card => card.templateId === 'chase-ink-unlimited').length, 1);
+    const before = browser.localStorage.getItem(key);
+    assert.throws(() => api.addCards({ 'unknown-product': 1 }));
+    assert.equal(browser.localStorage.getItem(key), before);
+  } finally { await unmount(); }
+});
+
+test('invalid account dates and account identifiers fail before changing saved data', async () => {
+  browser.localStorage.clear(); browser.localStorage.setItem(key, JSON.stringify(wallet()));
+  const unmount = await mount();
+  const details = { rewardProgram: '', earningRates: [], notes: '' };
+  try {
+    const before = browser.localStorage.getItem(key);
+    assert.throws(() => api.updateCardDetails('account', { ...details, openedOn: '2026-02-30' }));
+    assert.throws(() => api.updateCardDetails('account', details, 'invalid'));
+    assert.throws(() => api.updateCardDetails('account', { ...details, lastFour: '12345' }));
+    assert.throws(() => api.updateCardDetails('missing', details));
+    assert.equal(browser.localStorage.getItem(key), before);
+  } finally { await unmount(); }
+});

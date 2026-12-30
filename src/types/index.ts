@@ -1,6 +1,8 @@
 import type { ProgramId } from './transfers';
+export const WALLET_SCHEMA_VERSION = 3;
 export type CertificateEntryType = 'free_night' | 'nightly_upgrade' | 'companion_award' | 'companion_award_25k' | 'companion_fare' | 'bilt_cash';
-export type ResetFrequency = 'monthly' | 'quarterly' | 'semi_annually' | 'annually' | 'anniversary' | 'interval';
+export const RESET_FREQUENCIES = ['monthly', 'quarterly', 'semi_annually', 'annually', 'anniversary', 'interval'] as const;
+export type ResetFrequency = typeof RESET_FREQUENCIES[number];
 export type PeriodType = 'calendar' | 'rolling';
 
 export interface BenefitUsage {
@@ -24,7 +26,7 @@ export interface Benefit {
   periodType: PeriodType;
   category: string;
   usages: BenefitUsage[];
-  lastResetDate: string;
+  lastResetDate?: string; // Preserved legacy metadata; period resets are derived, never stored.
   resetIntervalMonths?: number;
   issueDate?: string; // For anniversary benefits
   expirationDate?: string; // Specific expiration date for anniversary benefits
@@ -49,7 +51,6 @@ export interface Benefit {
   accountAnniversary?: string; // Derived account date, never the fee posting date
   needsAccountAnniversary?: boolean;
   scheduleOnly?: boolean; // Eligibility forecast; not a deposited certificate
-  benefitRulesVersion?: number;
   catalogUpdate?: Partial<CatalogBenefitConfiguration>; // Explicit review for saved personal allowances
   earnedMonth?: string; // YYYY-MM when only monthly earnings are known
   cashCreditType?: 'bilt_cash';

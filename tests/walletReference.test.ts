@@ -33,28 +33,16 @@ test('six reference-only products add no expiring benefits or usage tasks', () =
     assert.ok(ref?.verifiedOn);
     assert.ok(ref.highlights.length > 0);
     assert.ok(ref.source.startsWith('https://'));
-    assert.ok(ref.earningRules?.length);
+    assert.ok(ref.earningRates.length);
   }
 });
 
-test('published rules preserve shared caps, billing periods and conditional categories', () => {
-  const bofa = WALLET_ONLY_REFERENCES['bofa-customized-cash'].earningRules!;
-  assert.equal(bofa[0].selection, 'chosen_category');
-  assert.deepEqual(bofa[0].cap, bofa[1].cap);
-  assert.equal(bofa[0].cap?.spending, 2500);
-  const citi = WALLET_ONLY_REFERENCES['citi-custom-cash'].earningRules![0];
-  assert.equal(citi.selection, 'highest_spend_category');
-  assert.equal(citi.cap?.period, 'billing_cycle');
-  assert.equal(citi.cap?.spending, 500);
-  assert.equal(citi.unit, 'points_per_dollar');
-  const discover = WALLET_ONLY_REFERENCES['discover-it'].earningRules![0];
-  assert.equal(discover.requiresActivation, true);
-  assert.equal(discover.selection, 'quarterly_categories');
-  assert.equal(discover.cap?.spending, 1500);
-  const bbp = WALLET_ONLY_REFERENCES['amex-blue-business-plus'].earningRules!;
-  assert.equal(bbp[0].cap?.spending, 50000);
-  assert.equal(bbp[1].channel, 'amex_travel');
-  assert.equal(bbp[1].cap, undefined);
+test('the displayed earning tables preserve caps and eligibility without a second unused rule schema', () => {
+  const details = (id: string) => WALLET_ONLY_REFERENCES[id].earningRates.map(row => `${row.category} ${row.details}`).join(' ');
+  assert.match(details('bofa-customized-cash'), /\$2,500 quarterly/);
+  assert.match(details('citi-custom-cash'), /\$500.*billing cycle/);
+  assert.match(details('discover-it'), /Activated.*\$1,500/);
+  assert.match(details('amex-blue-business-plus'), /\$50,000 per calendar year/);
 });
 
 test('personal snapshots remain editable without changing the published reference', () => {

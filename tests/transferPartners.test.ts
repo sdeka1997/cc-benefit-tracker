@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TRANSFER_PARTNERS, TRANSFER_PROGRAMS, TRANSFERS_VERIFIED_ON } from '../src/data/transferPartners.ts';
-import { effectiveRatio, localDateString, ratioLabel, receivedPoints, recognizedProgram, requiredPoints, transferRules, walletPreferences, transferRateOptions } from '../src/utils/transferUtils.ts';
+import { effectiveRatio, ratioLabel, receivedPoints, recognizedProgram, requiredPoints, transferRules, walletPreferences, transferRateOptions } from '../src/utils/transferUtils.ts';
 import type { ProgramId, TransferPreferences } from '../src/types/transfers.ts';
 
 const preferences: TransferPreferences = { chase: 'preferred', citi: 'premium', bilt: 'blue' };
@@ -117,10 +117,6 @@ test('catalog has unique connections, positive ratios, and supporting links', ()
   }
 });
 
-test('calendar dates use local components rather than UTC conversion', () => {
-  const date = new Date(2026, 11, 31, 23, 59);
-  assert.equal(localDateString(date), '2026-12-31');
-});
 
 
 test('inline comparisons retain actual card-specific rates and merge identical rates', () => {

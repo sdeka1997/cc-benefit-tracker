@@ -1,3 +1,4 @@
+import { RESET_FREQUENCIES } from '../types/index';
 import { addMonths, endOfDay, startOfDay } from 'date-fns';
 import type { Benefit, CreditCard } from '../types/index';
 import { getPeriodEndDate, getPeriodStartDate, savedDate } from './dateUtils';
@@ -8,7 +9,7 @@ import { isBenefitAvailable } from './cardStatus';
 export function validateBenefitUsage(card: CreditCard, benefit: Benefit, amount: number, date: string, now = new Date()): void {
   const day = savedDate(date);
   if (!day || !Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid positive amount and date.');
-  if (!['monthly','quarterly','semi_annually','annually','anniversary','interval'].includes(benefit.frequency)) throw new Error('Confirm the reset schedule before recording use.');
+  if (!RESET_FREQUENCIES.includes(benefit.frequency)) throw new Error('Confirm the reset schedule before recording use.');
   if (benefit.usages.some(usage => !savedDate(usage.date) || !Number.isFinite(usage.amount) || usage.amount <= 0)) throw new Error('Review the invalid saved history before recording another use.');
   if (!Number.isFinite(benefit.totalAmount) || benefit.totalAmount <= 0) throw new Error('Confirm the benefit allowance before recording use.');
   if (startOfDay(day) > startOfDay(now)) throw new Error('A redemption cannot be recorded in the future.');

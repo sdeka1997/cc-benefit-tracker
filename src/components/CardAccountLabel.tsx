@@ -1,4 +1,4 @@
+import { accountSuffix } from '../utils/stringUtils';
 export function CardAccountLabel({ name, lastFour }: { name: string; lastFour?: string }) {
-  const digits = lastFour && /^\d{4}$/.test(lastFour) ? lastFour : '';
-  return <span className="benefit-account-label">{name}{digits ? ` (...${digits})` : ''}</span>;
+  return <span className="benefit-account-label">{name}{accountSuffix(lastFour)}</span>;
 }

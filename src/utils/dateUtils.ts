@@ -1,8 +1,7 @@
-import { addMonths, addQuarters, addYears, differenceInDays, endOfDay, isAfter, isValid, parseISO, startOfDay, startOfMonth, startOfQuarter, startOfYear, subDays } from 'date-fns';
+import { addMonths, addQuarters, addYears, differenceInDays, endOfDay, isValid, parseISO, startOfDay, startOfMonth, startOfQuarter, startOfYear, subDays } from 'date-fns';
 import type { Benefit } from '../types/index';
 import { annualAwardPeriod } from './annualAward';
 import { STATUS_COLORS } from '../constants';
-export { parseISO, isAfter };
 
 export function savedDate(value?: string): Date | null {
   if (!value || typeof value !== 'string') return null;
@@ -28,7 +27,7 @@ export const getPeriodStartDate = (benefit: Benefit, _legacyFeeDate?: string, no
     return start;
   }
   if (benefit.frequency === 'interval') {
-    const dates = benefit.usages.map(usage => savedDate(usage.date)).filter((date): date is Date => !!date && date <= endOfDay(now));
+    const dates = benefit.usages.filter(usage => Number.isFinite(usage.amount) && usage.amount > 0).map(usage => savedDate(usage.date)).filter((date): date is Date => !!date && date <= endOfDay(now));
     return dates.length ? new Date(Math.max(...dates.map(date => date.getTime()))) : null;
   }
   switch (benefit.frequency) {
@@ -61,19 +60,9 @@ export const getPeriodEndDate = (benefit: Benefit, legacyFeeDate?: string, now =
   return end;
 };
 
-export const calculateCurrentUsedAmount = (benefit: Benefit, legacyFeeDate?: string, now = new Date()): number => {
-  const valid = benefit.usages.filter(usage => Number.isFinite(usage.amount) && usage.amount > 0 && !!savedDate(usage.date) && savedDate(usage.date)! <= endOfDay(now));
-  if (benefit.requiresIssuance) return valid.reduce((sum, usage) => sum + usage.amount, 0);
-  const start = getPeriodStartDate(benefit, legacyFeeDate, now);
+export const getDaysRemaining = (benefit: Benefit, legacyFeeDate?: string, now = new Date()): number => {
   const end = getPeriodEndDate(benefit, legacyFeeDate, now);
-  if (benefit.frequency === 'interval' && end && endOfDay(end) < now) return 0;
-  if (!start) return 0;
-  return valid.filter(usage => savedDate(usage.date)! >= startOfDay(start) && (!end || savedDate(usage.date)! <= endOfDay(end))).reduce((sum, usage) => sum + usage.amount, 0);
-};
-
-export const getDaysRemaining = (benefit: Benefit, legacyFeeDate?: string): number => {
-  const end = getPeriodEndDate(benefit, legacyFeeDate);
-  return end ? Math.max(0, differenceInDays(endOfDay(end), startOfDay(new Date()))) : Infinity;
+  return end ? Math.max(0, differenceInDays(endOfDay(end), startOfDay(now))) : Infinity;
 };
 export const getStatusColor = (days: number, isFullyUsed?: boolean): string => {
   if (isFullyUsed || days <= 7) return STATUS_COLORS.DANGER;

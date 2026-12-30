@@ -1,3 +1,4 @@
+import { calculateCurrentUsedAmount } from '../src/utils/usageLedger.ts';
 import { calculateBenefitMetrics } from '../src/utils/benefitMetrics.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -7,7 +8,7 @@ import { createWelcomeCertificates } from '../src/utils/certificates.ts';
 import { annualAwardPeriod } from '../src/utils/annualAward.ts';
 import { normalizeCard } from '../src/utils/migrationUtils.ts';
 import { isBenefitAvailable } from '../src/utils/cardStatus.ts';
-import { getPeriodStartDate, getPeriodEndDate, calculateCurrentUsedAmount } from '../src/utils/dateUtils.ts';
+import { getPeriodStartDate, getPeriodEndDate } from '../src/utils/dateUtils.ts';
 import { groupBenefitsByExpiry, groupBenefitsByCategory, groupBenefitsByCard } from '../src/utils/groupingUtils.ts';
 
 const boundless = () => normalizeCard(createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'chase-bonvoy-boundless')!, 1)[0]);

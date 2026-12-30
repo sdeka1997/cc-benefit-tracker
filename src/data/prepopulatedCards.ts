@@ -22,7 +22,6 @@ const createBenefit = (
   periodType,
   category,
   usages: [],
-  lastResetDate: new Date().toISOString(),
   resetIntervalMonths: intervalMonths,
   issueDate,
   unit,

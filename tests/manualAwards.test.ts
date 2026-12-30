@@ -1,3 +1,4 @@
+import { calculateCurrentUsedAmount } from '../src/utils/usageLedger.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PREPOPULATED_CARDS } from '../src/data/prepopulatedCards.ts';
@@ -6,7 +7,7 @@ import { createWelcomeCertificates } from '../src/utils/certificates.ts';
 import { normalizeCard } from '../src/utils/migrationUtils.ts';
 import { getManagedBenefits, isBenefitAvailable } from '../src/utils/cardStatus.ts';
 import { certificateDisplayItems } from '../src/utils/certificateGrouping.ts';
-import { getPeriodEndDate, calculateCurrentUsedAmount } from '../src/utils/dateUtils.ts';
+import { getPeriodEndDate } from '../src/utils/dateUtils.ts';
 import { getBenefitScheduleLabel } from '../src/utils/formatUtils.ts';
 
 const summit = () => normalizeCard(createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'atmos-summit')!, 1)[0]);

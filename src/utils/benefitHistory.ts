@@ -2,12 +2,12 @@ import { endOfDay, parseISO, startOfDay } from 'date-fns';
 import type { Benefit } from '../types/index.ts';
 import { getPeriodEndDate, getPeriodStartDate } from './dateUtils.ts';
 
-export function benefitHistory(benefit: Benefit, annualFeeDate: string | undefined, scope: 'period' | 'all') {
-  const periodStart = getPeriodStartDate(benefit, annualFeeDate);
+export function benefitHistory(benefit: Benefit, annualFeeDate: string | undefined, scope: 'period' | 'all', now = new Date()) {
+  const periodStart = getPeriodStartDate(benefit, annualFeeDate, now);
   const start = periodStart ? startOfDay(periodStart) : null;
-  const periodEnd = getPeriodEndDate(benefit, annualFeeDate);
+  const periodEnd = getPeriodEndDate(benefit, annualFeeDate, now);
   const end = periodEnd ? endOfDay(periodEnd) : null;
-  if (scope === 'period' && benefit.frequency === 'interval' && !benefit.requiresIssuance && end && end < new Date()) return [];
+  if (scope === 'period' && benefit.frequency === 'interval' && !benefit.requiresIssuance && end && end < now) return [];
   const usages = scope === 'all' || benefit.requiresIssuance ? benefit.usages : benefit.usages.filter(usage => {
     const date = parseISO(usage.date);
     return !!start && date >= start && (!end || date <= end);

@@ -45,10 +45,12 @@ No bulk cloud migration or replacement of usage history was performed. Personal 
 
 ## Verification and limits
 
-All **135 regression tests pass**. The suite covers catalog overrides, exact legacy compatibility, annual-year separation, manual issuance, invalid/duplicate redemptions, interval boundaries, concurrent edits/deletions, concurrent overspending, unreadable storage, atomic cash allocation/undo, and existing wallet/tracker UI behavior. The production build and source lint are also checked.
+All **151 regression tests pass**. The suite covers catalog overrides, exact legacy compatibility, annual-year separation, manual issuance, invalid/duplicate redemptions, interval boundaries, concurrent edits/deletions, concurrent overspending, unreadable storage, atomic cash allocation/undo, and existing wallet/tracker UI behavior. The production build and source lint are also checked.
 
 The sync hook is now exercised with a controlled Firebase transport, covering preference restoration, offline preference edits, local-save and baseline-cache failures, transaction acknowledgments, edits during an in-flight save, conflict resolution failures, and failed account switches. These tests use the real wallet persistence and React hook lifecycle without accessing live account data.
 
 A fresh hook restores user-scoped settings (or its last acknowledged settings for older devices) before merging; its default display preference is never treated as an intentional edit. Every snapshot, transaction acknowledgment, and conflict-resolution path saves the merged device wallet and settings before advancing the stored or in-memory baseline. Local persistence failures pause uploads until a successful retry. Transaction acknowledgments also preserve newer local edits and adopt concurrent remote records before acknowledging them.
 
 A live multi-device browser session, offline reconnection against Firebase, and actual Firebase service failures have not been exercised end to end. Issuer deposits, spend qualification, and partner activation are still not connected services; the app cannot verify them.
+
+The subsequent [application engineering audit](application-code-audit-2026-12-30.md) records the broader modularity/dead-code review and its fixes.

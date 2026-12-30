@@ -1,8 +1,6 @@
 import { isValid, parseISO } from 'date-fns';
 import type { Benefit, CreditCard } from '../types/index';
 
-export const BENEFIT_RULES_VERSION = 1;
-
 export function accountAnniversary(card: CreditCard): string | undefined {
   const value = card.details?.anniversaryOn || card.details?.openedOn;
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) && isValid(parseISO(value)) ? value : undefined;

@@ -11,15 +11,15 @@ Reviewed December 29, 2026. Published references for the six newly added product
 | Discover it Cash Back | [Current product](https://www.discover.com/credit-cards/cash-back/it-card/), [category calendar and conditions](https://www.discover.com/credit-cards/cash-back/cashback-calendar.html) |
 | Wells Fargo Autograph | [Product and earning terms](https://creditcards.wellsfargo.com/autograph-visa-credit-card/), [guide to benefits](https://www.wellsfargo.com/credit-cards/documents/autograph-visa-benefits/) |
 
-Issuer marketing pages can contain new-account offers alongside ongoing terms, or older promotional pages. New-account bonuses and promotional APRs are not recurring benefits and are not turned into tracked tasks. The structured rules use standard ongoing rates, with account-specific conditions recorded separately. Expired portal promotions are not added as permanent earning rules. Savor's current product is a reference default, not confirmation of an existing cardholder's legacy terms.
+Issuer marketing pages can contain new-account offers alongside ongoing terms, or older promotional pages. New-account bonuses and promotional APRs are not recurring benefits and are not turned into tracked tasks. The displayed tables use standard ongoing rates, with account-specific conditions recorded separately. Expired portal promotions are not added as permanent earning rules. Savor's current product is a reference default, not confirmation of an existing cardholder's legacy terms.
 
 ## Tracking behavior
 
 The six templates have `benefits: []`. They create no expiring credits, spending-cap progress bars, category activation tasks, or insurance claim balances. Static status/enrollment benefits remain descriptions. Adding any number of these accounts leaves the existing benefit tracker unchanged. The user can still give each account a nickname and edit reference earning details.
 
-## Foundation for future spending analysis
+## Boundaries for future spending analysis
 
-`PublishedEarningRule` records numeric earning rates with units, category identifiers, booking channels, conditional selection rules, activation requirements and shared spending caps. It is separate from `Benefit` and the user's editable earning table. Only the six new products have these structured rules so far; this is not a complete recommendation engine.
+The displayed earning table is the current source for published rates and qualifications. The earlier unused `PublishedEarningRule` schema and duplicate numeric rule arrays were removed during the application audit; a future recommendation engine should introduce a validated model when there is a real consumer, rather than keep two independently maintained copies today.
 
 Before recommending a card or evaluating past transactions, implementation must:
 

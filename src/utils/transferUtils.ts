@@ -2,10 +2,6 @@ import { REWARD_PROFILES, TRANSFER_MINIMUMS } from '../data/rewardPrograms';
 import type { CreditCard } from '../types/index.ts';
 import type { ProgramId, TransferPreferences, TransferRatio, TransferRoute } from '../types/transfers.ts';
 
-export function localDateString(date = new Date()): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
 export function effectiveRatio(route: TransferRoute, date: string, preferences: TransferPreferences): TransferRatio | null {
   if (route.addedOn && date < route.addedOn) return null;
   if (route.alternateRatio && ((route.program === 'chase' && preferences.chase === 'reserve') || (route.program === 'citi' && preferences.citi === 'standard'))) {

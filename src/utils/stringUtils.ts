@@ -15,28 +15,16 @@ export const getDisplayCardName = (cardName: string, issuer: string) => {
   return prefix ? name.slice(prefix.length).trimStart() : name;
 };
 
-/**
- * Helper to clean benefit names for display by stripping leading 
- * redundant amounts and frequencies.
- */
-export const getDisplayBenefitName = (name: string) => {
-  if (name.toLowerCase().includes('companion award')) return name;
-
-  return name
-    .replace(/^(\$\d+(,\d+)*(\.\d+)?|\d+K?|\d+)\s+(Annual|Monthly|Quarterly|Semi-Annual|Calendar Year|Anniversary)\s+/i, '')
-    .replace(/^(\$\d+(,\d+)*(\.\d+)?|(?!\b25K\b)\d+K?|\d+)\s+/i, '')
-    .replace(/^(Annual|Monthly|Quarterly|Semi-Annual|Calendar Year|Anniversary)\s+/i, '')
-    .replace(/\s*\(Q\)$/i, ''); // Strip trailing (Q)
-};
-
 export const getCardTitle = (card: CreditCard): string =>
   card.details?.nickname?.trim() || getDisplayCardName(card.name, card.issuer);
+
+export const validLastFour = (value: string): boolean => /^\d{4}$/.test(value);
+export const accountSuffix = (lastFour?: string): string => lastFour && validLastFour(lastFour) ? ` (...${lastFour})` : '';
 
 /** Personal account labels distinguish copies throughout benefit tracking. */
 export const getCardLabel = (card: CreditCard): string => {
   const name = getCardTitle(card);
-  const lastFour = card.details?.lastFour;
-  return lastFour && /^\d{4}$/.test(lastFour) ? `${name} (...${lastFour})` : name;
+  return name + accountSuffix(card.details?.lastFour);
 };
 
 /** One type-then-value title format, shared by single benefits and grouped awards. */

@@ -102,7 +102,7 @@ export const getCardReference = (card: CreditCard): CardReference | undefined =>
   return { ...reference, earningRates: selected.earningRates, highlights: selected.highlights, variantNote: selected.note };
 };
 
-/** Recognize former published snapshots without replacing genuinely customized rules. */
+/** Compare editor values without inferring ownership of a saved rate snapshot. */
 export function sameEarningRates(left: EarningRate[] | undefined, right: EarningRate[] | undefined): boolean {
   return !!left && !!right && left.length === right.length && left.every((row, index) => row.rate === right[index].rate && row.category === right[index].category && row.details === right[index].details);
 }
@@ -125,7 +125,7 @@ export const getCardDetails = (card: CreditCard): CardDetails => {
     biltEffectiveOn: details?.biltEffectiveOn ?? '',
     rewardProgram: details?.rewardProgram ?? '',
     earningRates: published ? reference?.earningRates ?? details?.earningRates ?? [] : details?.earningRates ?? [],
-    earningRatesSource: published ? 'published' : 'custom',
+    earningRatesSource: published ? 'published' : details?.earningRatesSource,
     notes: details?.notes ?? '',
   };
 };

@@ -1,31 +1,32 @@
+import { formatSavedDate as dateLabel } from '../utils/formatUtils';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowRightLeft, CalendarDays, Check, ChevronRight, ExternalLink, Info, Plane, Search, TrainFront, X, Building2 } from 'lucide-react';
 import { TRANSFER_PARTNERS, TRANSFER_PROGRAMS, TRANSFERS_VERIFIED_ON } from '../data/transferPartners';
-import { localDateString, ratioLabel, receivedPoints, recognizedProgram, requiredPoints, transferRules, walletPreferences, transferRateOptions } from '../utils/transferUtils';
+import { ratioLabel, receivedPoints, recognizedProgram, requiredPoints, transferRules, walletPreferences, transferRateOptions } from '../utils/transferUtils';
 import type { CreditCard } from '../types/index';
 import type { PartnerCategory, ProgramId, TransferPartner, TransferPreferences, TransferRoute } from '../types/transfers';
 import { TransferDetailsContent } from './TransferDetailsContent';
 import { VALUE_SOURCES } from '../data/transferValues';
 import { TRANSFER_VALUE_GUIDANCE, VALUE_LABELS } from '../data/transferGuidance';
 import { assessTransferValue } from '../utils/transferValueUtils';
-import '../styles/transfers.css';
 
 const number = (value: number) => value.toLocaleString('en-US');
-const dateLabel = (date: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(`${date}T12:00:00`));
 const categoryIcon = { Airline: Plane, Hotel: Building2, Rail: TrainFront };
 const initialPreferences: TransferPreferences = { chase: 'preferred', citi: 'premium', bilt: 'blue' };
 
 interface Selection { partner: TransferPartner; route: TransferRoute }
-interface Props { cards: CreditCard[]; signedIn: boolean }
+interface Props { cards: CreditCard[]; signedIn: boolean; today: string }
 
-export function TransferPartners({ cards, signedIn }: Props) {
+export function TransferPartners({ cards, signedIn, today }: Props) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<PartnerCategory | 'All'>('All');
   const [programs, setPrograms] = useState<ProgramId[]>(TRANSFER_PROGRAMS.map(program => program.id));
   const [onlyMine, setOnlyMine] = useState(false);
   const [preferences, setPreferences] = useState(initialPreferences);
-  const today = localDateString();
-  const [asOf, setAsOf] = useState(today < TRANSFERS_VERIFIED_ON ? TRANSFERS_VERIFIED_ON : today);
+  const [asOfOverride, setAsOfOverride] = useState<string | null>(null);
+  const currentRateDay = today < TRANSFERS_VERIFIED_ON ? TRANSFERS_VERIFIED_ON : today;
+  const asOf = asOfOverride ?? currentRateDay;
+  const setAsOf = (value: string) => setAsOfOverride(value === currentRateDay ? null : value);
   const [amountInput, setAmountInput] = useState('10000');
   const [mode, setMode] = useState<'send' | 'receive'>('send');
   const [calculatorDraft, setCalculatorDraft] = useState({ amount: amountInput, mode, bilt: preferences.bilt });
@@ -49,18 +50,6 @@ export function TransferPartners({ cards, signedIn }: Props) {
   });
   const futureChanges = TRANSFER_PARTNERS.flatMap(partner => partner.routes.flatMap(route => (route.changes ?? []).filter(change => change.date > asOf).map(change => ({ partner, route, change }))));
 
-  useEffect(() => {
-    let previousDay = localDateString();
-    const timer = window.setInterval(() => {
-      const nextDay = localDateString();
-      if (nextDay !== previousDay) {
-        const oldDay = previousDay;
-        setAsOf(value => value === oldDay ? nextDay : value);
-        previousDay = nextDay;
-      }
-    }, 60000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;

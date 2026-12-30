@@ -109,3 +109,15 @@ test('confirming an annual award cannot assign an older expiration to the curren
  card.details={openedOn:'2020-03-30',rewardProgram:'',earningRates:[],notes:''};
  assert.throws(()=>applyBenefitUpdates(card,[{benefitId:card.benefits[0].id,updates:{expirationDate:'2021-03-31',isExpirationSet:true}}]));
 });
+
+
+test('matching a catalog benefit never drops a different saved record with the same malformed ID', () => {
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'cap1-venture-x')!, 1)[0];
+  const original = card.benefits[0];
+  const duplicate = { ...benefit(), id: original.id, name: 'Separate saved history', isCustom: true, usages: [{ id: 'retain-me', amount: 7, date: '2026-01-01', description: 'Keep this' }] };
+  card.benefits.push(duplicate);
+  const normalized = normalizeCard(card);
+  assert.equal(normalized.benefits.filter(b => b.id === original.id).length, 2);
+  assert.deepEqual(normalized.benefits.find(b => b.name === duplicate.name)?.usages, duplicate.usages);
+  assert(normalized.reviewIssues?.some(issue => issue.code === 'duplicate-benefit-id'));
+});

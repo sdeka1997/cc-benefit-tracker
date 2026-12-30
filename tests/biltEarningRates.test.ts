@@ -21,12 +21,12 @@ test('legacy selection changes the published earning table to Flexible Bilt Cash
   assert.equal(JSON.stringify(card), before);
 });
 
-test('unproven saved snapshots remain custom rather than guessed from their text', () => {
+test('unproven saved snapshots preserve their unselected source rather than guessing ownership', () => {
   const card = bilt();
   const old = CARD_REFERENCES['bilt-palladium'].earningRates.map(row => ({ details: row.details, category: row.category, rate: row.rate }));
   card.details = { biltBenefitPlan: 'legacy', earningRates: old, notes: '', rewardProgram: 'Bilt' };
   assert.deepEqual(getCardDetails(card).earningRates, old);
-  assert.equal(getCardDetails(card).earningRatesSource, 'custom');
+  assert.equal(getCardDetails(card).earningRatesSource, undefined);
 });
 
 test('deliberately customized rules remain intact and resetting published rules uses the selected plan', () => {
