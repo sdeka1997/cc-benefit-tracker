@@ -4,7 +4,7 @@ import { canonicalJson } from './structuralData';
 import { RESET_FREQUENCIES } from '../types/index';
 import { addMonths, endOfDay, startOfDay } from 'date-fns';
 import type { Benefit, CreditCard } from '../types/index';
-import { getPeriodEndDate, getPeriodStartDate, savedDate } from './dateUtils';
+import { creditAnchor, getPeriodEndDate, getPeriodStartDate, savedDate } from './dateUtils';
 import { benefitDateNeeded, withAccountBenefitRules } from './benefitRules';
 import { isBenefitAvailable } from './cardStatus';
 
@@ -29,9 +29,18 @@ export function validateAccountWindowChange(before: CreditCard, after: CreditCar
   }
   for (const benefit of after.benefits) {
     if (!benefit.usages.length) continue;
-    const prior = withAccountBenefitRules(before, benefit);
-    const moved = benefit.frequency === 'anniversary' && !benefit.requiresIssuance &&
-      prior.accountAnniversary !== benefit.accountAnniversary;
+    // Keep the same ledger and catalog rules, but compare the actual saved
+    // dates on each side, including legacy period ends edited in the tracker.
+    const saved = before.benefits.find(item => item.id === benefit.id);
+    const prior = withAccountBenefitRules(before, {
+      ...benefit, expirationDate: saved?.expirationDate, isExpirationSet: saved?.isExpirationSet,
+    });
+    let moved = false;
+    if (benefit.frequency === 'anniversary' && !benefit.requiresIssuance && !benefit.annualCardBenefit) {
+      const oldAnchor = creditAnchor(prior);
+      const newAnchor = creditAnchor(benefit);
+      moved = !!newAnchor && (oldAnchor?.isEnd !== newAnchor.isEnd || oldAnchor.date.getTime() !== newAnchor.date.getTime());
+    }
     if (!lifetimeChanged && !moved && prior.scheduledEndsOn === benefit.scheduledEndsOn) continue;
     for (const usage of benefit.usages) {
       const day = savedDate(usage.date);

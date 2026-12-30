@@ -40,9 +40,9 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
   const checkStorage = useRef<ReturnType<typeof watchCheckpoint> | null>(null);
   const checkCurrent = useCallback(() => {
     if (!checkStorage.current) throw new Error('Wallet storage is unavailable. Retry syncing.');
-    checkStorage.current(base.current ? latest.current.cards : undefined);
+    checkStorage.current(readyUser.current ? latest.current.cards : undefined);
   }, []);
-  const acceptSnapshot = useCallback((uid: string, local: SyncState, remote: SyncState, clearUpload = true) => {
+  const acceptSnapshot = useCallback((uid: string, local: SyncState, remote: SyncState | null, clearUpload = true) => {
     checkCurrent();
     try {
       persistSyncCheckpoint({ storage: localStorage, uid, local, remote, clearUpload, saveCards: setLocalCards, publishLocal: state => {
@@ -85,6 +85,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         latest.current = { ...latest.current, cards: cached.cards };
         deviceOwner.current = current.uid;
         base.current = cached.base;
+        readyUser.current = current.uid;
       } else if (current) {
         const pending = readPendingWallet(localStorage, current.uid);
         if (pending) acceptSnapshot(current.uid, pending.local, pending.base, false);
@@ -93,7 +94,7 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       checkStorage.current = null;
       loadError = (error as Error).message;
     }
-    setWalletReady(!!base.current);
+    setWalletReady(!!readyUser.current);
     blocked.current = false;
     persistenceFailed.current = false;
     settingsEdited.current = false;
@@ -129,10 +130,11 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
       setServerConfirmed(true);
       try {
         checkCurrent();
-        const remote = parseCloudState(snapshot.data, base.current);
+        const ownedWithoutBase = readyUser.current === uid && !base.current;
+        const remote = parseCloudState(snapshot.data, ownedWithoutBase ? latest.current : base.current);
         // An acknowledgment can arrive here before the transaction resolves,
         // or on a fresh page after a reload or account switch.
-        const upload = base.current && readUpload(localStorage, uid);
+        const upload = readyUser.current === uid && readUpload(localStorage, uid);
         const acknowledged = !!(base.current && upload && includesUpload(base.current, remote, upload.expected));
         const previous = acknowledged && upload ? upload.draft : base.current;
         let merged: SyncState;
@@ -144,7 +146,14 @@ export const useCloudSync = (localCards: CreditCard[], setLocalCards: (cards: Cr
         try {
           if (previous) merged = mergeSyncState(previous, latest.current, remote);
           else {
-            if (latest.current.cards.length && canonicalJson(latest.current.cards) !== canonicalJson(remote.cards)) {
+            // Without the shared version, an absent item could be an offline
+            // addition or a remote deletion. Neither side can win implicitly.
+            const cardsDiffer = canonicalJson(latest.current.cards) !== canonicalJson(remote.cards);
+            if (ownedWithoutBase && cardsDiffer) {
+              throw new SyncConflictError(['wallet.cards'],
+                'Sync paused. The device and cloud copies differ, and the last synced version is unavailable. Download this device’s copy before using the cloud copy, which will replace the records shown here.');
+            }
+            if (latest.current.cards.length && cardsDiffer) {
               const savedAt = backup(deviceOwner.current, { unscopedDeviceCopy: latest.current });
               if (!deviceOwner.current) unmatched = { uid, savedAt, cards: [] };
             }

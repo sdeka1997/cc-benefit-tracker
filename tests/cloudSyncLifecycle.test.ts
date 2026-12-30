@@ -787,3 +787,85 @@ test('an edit made during recovery survives alongside a late commit and an unrel
     assert.deepEqual(api.wallet.storedCards, cloud.remote.cards);
   } finally { cloud.release(); await close(); }
 });
+
+for (const failure of ['missing', 'malformed']) {
+  test(`a ${failure} baseline must not silently replace an owned offline redemption`, async () => {
+    const base = state();
+    base.cards[0].benefits = [{
+      id: 'hotel', name: 'Hotel Credit', frequency: 'annually', periodType: 'calendar',
+      category: 'Lodging', unit: '$', totalAmount: 200, usedAmount: 0, usages: [],
+    }];
+    seed(base);
+    const cloud = fakeCloud(base);
+    const close = await mount(cloud.transport);
+    try {
+      await act(async () => cloud.emit(true));
+      await act(async () => api.wallet.addUsage('account', 'hotel', 45, 'Hotel', '2026-12-29'));
+      assert.equal(api.wallet.cards[0].benefits[0].usages.length, 1);
+    } finally { await close(); }
+
+    if (failure === 'missing') storage.removeItem(syncBaseKey(uid));
+    else storage.setItem(syncBaseKey(uid), 'bad json');
+    const closeReload = await mount(cloud.transport);
+    try {
+      await settle();
+      assert.equal(cloud.transactions, 0);
+      assert.equal(api.wallet.cards[0].benefits[0].usages[0]?.amount, 45);
+      assert.equal(JSON.parse(storage.getItem(cardsKey)!)[0].benefits[0].usages[0].amount, 45);
+      assert.equal(api.sync.syncStatus, 'error');
+      assert.match(api.sync.syncError, /last synced version is unavailable/);
+      assert.ok(api.sync.conflict);
+      await act(async () => cloud.emit());
+      assert.equal(api.wallet.cards[0].benefits[0].usages[0]?.amount, 45);
+      await act(async () => api.sync.useCloudCopy());
+      assert.equal(api.sync.syncStatus, 'synced');
+      assert.equal(api.sync.conflict, null);
+      assert.deepEqual(api.wallet.storedCards, base.cards);
+      assert.equal(cloud.transactions, 0);
+    } finally { await closeReload(); }
+  });
+}
+
+test('matching owned cards reestablish a missing baseline without an upload', async () => {
+  const base = auditWallet(true);
+  seed(base);
+  storage.removeItem(syncBaseKey(uid));
+  const cloud = fakeCloud(base);
+  const close = await mount(cloud.transport);
+  try {
+    await settle();
+    assert.equal(api.sync.syncStatus, 'synced');
+    assert.equal(api.sync.conflict, null);
+    assert.deepEqual(JSON.parse(storage.getItem(syncBaseKey(uid))!), base);
+    assert.equal(cloud.transactions, 0);
+  } finally { await close(); }
+});
+
+test('a wallet without a merge base survives sign-out and stays private across accounts', async () => {
+  const local = auditWallet(true);
+  seed(local);
+  storage.removeItem(syncBaseKey(uid));
+  const cloud = fakeCloud(auditWallet());
+  let auth!: (user: User | null) => void;
+  cloud.transport.observeAuth = observe => { auth = observe; observe({ uid } as User); return () => {}; };
+  cloud.transport.logout = async () => auth(null);
+  const close = await mount(cloud.transport);
+  try {
+    assert.ok(api.sync.conflict);
+    await act(async () => api.sync.logout());
+    assert.deepEqual(JSON.parse(storage.getItem(cardsKey)!), []);
+    const other = { ...state(), cards: [card('other')] };
+    cloud.setRemote(other);
+    await act(async () => auth({ uid: 'other' } as User));
+    assert.deepEqual(api.wallet.storedCards, other.cards);
+    assert.equal(api.sync.recovery, null);
+    assert.equal(api.sync.conflict, null);
+    cloud.setRemote(auditWallet());
+    await act(async () => auth({ uid } as User));
+    await settle();
+    assert.deepEqual(api.wallet.storedCards, local.cards);
+    assert.ok(api.sync.conflict);
+    assert.equal(storage.getItem(syncBaseKey(uid)), null);
+    assert.equal(cloud.transactions, 0);
+  } finally { await close(); }
+});

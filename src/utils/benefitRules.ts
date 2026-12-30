@@ -1,5 +1,10 @@
 import { isValid, parseISO } from 'date-fns';
 import type { Benefit, CreditCard } from '../types/index';
+import { creditAnchor, savedDate } from './dateUtils';
+
+function needsAccountAnniversary(benefit: Benefit) {
+  return benefit.frequency === 'anniversary' && !benefit.requiresIssuance && !benefit.scheduleOnly && !creditAnchor(benefit);
+}
 
 export function accountAnniversary(card: CreditCard): string | undefined {
   const value = card.details?.anniversaryOn || card.details?.openedOn;
@@ -15,15 +20,15 @@ export function withAccountBenefitRules(card: CreditCard, benefit: Benefit): Ben
     ...benefit,
     accountAnniversary: anniversary,
     scheduleOpenedOn: benefit.startsAfterFirstAnniversary ? card.details?.openedOn : undefined,
-    needsAccountAnniversary: benefit.frequency === 'anniversary' && !benefit.requiresIssuance && !benefit.scheduleOnly && !anniversary && !(benefit.isExpirationSet && benefit.expirationDate),
+    needsAccountAnniversary: needsAccountAnniversary({ ...benefit, accountAnniversary: anniversary }),
     scheduledEndsOn: typeof endsOn === 'string' ? endsOn : undefined,
   };
 }
 
 export function annualCertificateExpirationNeeded(benefit: Benefit): boolean {
-  return !!benefit.annualCardBenefit && !!benefit.certificateType && !benefit.requiresIssuance && !(benefit.isExpirationSet && benefit.expirationDate);
+  return !!benefit.annualCardBenefit && !!benefit.certificateType && !benefit.requiresIssuance && !(benefit.isExpirationSet && savedDate(benefit.expirationDate));
 }
 
 export function benefitDateNeeded(benefit: Benefit): boolean {
-  return annualCertificateExpirationNeeded(benefit) || !!benefit.needsAccountAnniversary || (benefit.frequency === 'anniversary' && !benefit.accountAnniversary && !benefit.isExpirationSet && !benefit.requiresIssuance);
+  return annualCertificateExpirationNeeded(benefit) || needsAccountAnniversary(benefit);
 }

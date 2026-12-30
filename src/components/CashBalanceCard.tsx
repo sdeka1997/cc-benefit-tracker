@@ -3,7 +3,7 @@ import type { BenefitUpdateHandler } from '../utils/benefitUpdates';
 import { TABS } from '../constants';
 import { Disclosure } from './Disclosure';
 import { useState } from 'react';
-import { format } from 'date-fns';
+import { useDraftDate } from '../hooks/useCurrentDay';
 import type { Benefit } from '../types/index';
 import { allocateCashRedemption, cashAvailableOn, cashRemaining, cashSummary } from '../utils/cashBalances';
 import { BenefitTile } from './BenefitTile';
@@ -24,7 +24,7 @@ const money = (value: number) => `$${value.toFixed(2)}`;
 export function CashBalanceCard({ grants, scope = 'all', account, onAddCash, onUpdateBenefit }: Props) {
   const [redeeming, setRedeeming] = useState(false);
   const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const { today, date, setDate, resetDate } = useDraftDate();
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
   const editor = useExpirationEditor();
@@ -100,8 +100,8 @@ export function CashBalanceCard({ grants, scope = 'all', account, onAddCash, onU
         });
         if (!changes.length) throw new Error('Enter a positive amount to the nearest cent.');
         onUpdateBenefit(first.cardId, changes[0].benefitId, changes[0].updates, changes.slice(1));
-        setAmount(''); setDescription(''); setRedeeming(false);
+        setAmount(''); setDescription(''); resetDate(); setRedeeming(false);
       } catch (failure) { setError((failure as Error).message); }
-    }}><div className="cash-redemption-fields"><label>Amount<input type="number" min="0.01" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} /></label><label>Redeemed on<input type="date" required max={format(new Date(), 'yyyy-MM-dd')} value={date} onChange={e => setDate(e.target.value)} /></label><label>Note<input value={description} onChange={e => setDescription(e.target.value)} placeholder="e.g. Hotel booking" /></label></div><p>Uses the balance expiring soonest first.</p>{error && <p role="alert">{error}</p>}<div className="wallet-editor-actions"><button type="submit" className="btn btn-primary">Save redemption</button><button type="button" className="wallet-text-button" onClick={() => setRedeeming(false)}>Cancel</button></div></form>}
+    }}><div className="cash-redemption-fields"><label>Amount<input type="number" min="0.01" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)} /></label><label>Redeemed on<input type="date" required max={today} value={date} onChange={e => setDate(e.target.value)} /></label><label>Note<input value={description} onChange={e => setDescription(e.target.value)} placeholder="e.g. Hotel booking" /></label></div><p>Uses the balance expiring soonest first.</p>{error && <p role="alert">{error}</p>}<div className="wallet-editor-actions"><button type="submit" className="btn btn-primary">Save redemption</button><button type="button" className="wallet-text-button" onClick={() => { setRedeeming(false); resetDate(); setAmount(''); setDescription(''); }}>Cancel</button></div></form>}
   </BenefitTile>;
 }

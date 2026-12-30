@@ -1,7 +1,7 @@
 import { useExpirationEditor } from '../hooks/useExpirationEditor';
 import React, { useState } from 'react';
 import { Trash2, ChevronDown, ChevronUp, History, Plus, X as CloseIcon, Check, Calendar, AlertCircle } from 'lucide-react';
-import { format } from 'date-fns';
+import { useDraftDate } from '../hooks/useCurrentDay';
 import { benefitHistory } from '../utils/benefitHistory';
 import type { Benefit } from '../types/index';
 import { getStatusColor } from '../utils/dateUtils';
@@ -32,7 +32,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
   const [error, setError] = useState('');
   const [quickAmount, setQuickAmount] = useState<string>('');
   const [description, setDescription] = useState<string>('');
-  const [usageDate, setUsageDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
+  const { today, date: usageDate, setDate, resetDate } = useDraftDate();
   const [showHistory, setShowHistory] = useState(false);
   const [historyScope, setHistoryScope] = useState<'period' | 'all'>('period');
   const periodHistory = benefitHistory(benefit, annualFeeDate, 'period');
@@ -55,7 +55,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
       setError('');
       setQuickAmount('');
       setDescription('');
-      setUsageDate(format(new Date(), 'yyyy-MM-dd'));
+      resetDate();
       setShowAddForm(false);
     } catch (failure) { setError((failure as Error).message); }
   };
@@ -68,7 +68,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
 
   const needsInfo = benefitDateNeeded(benefit);
   const needsExpiration = annualCertificateExpirationNeeded(benefit);
-  const hasEditableExpiry = benefit.frequency === 'anniversary' && (!!benefit.requiresIssuance || !!benefit.isExpirationSet || !benefit.accountAnniversary || needsExpiration);
+  const hasEditableExpiry = benefit.frequency === 'anniversary' && (benefit.requiresIssuance || needsExpiration || (benefit.isExpirationSet && !benefit.accountAnniversary));
 
   return (
     <div className="benefit-item">
@@ -76,7 +76,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
         <div style={{ flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <h4 style={{ margin: 0 }}>{getAwardTitle(benefit)}</h4>
-            {hasEditableExpiry && (!needsInfo || needsExpiration) && (!needsExpiration || isEditingExpiration) && (
+            {hasEditableExpiry && (!needsExpiration || isEditingExpiration) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                 {isEditingExpiration ? (
                   <>
@@ -180,9 +180,9 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
         <div style={{ display: 'flex', gap: '6px', marginTop: '10px', padding: '8px', background: '#f8fafc', borderRadius: '4px', border: '1px solid var(--border-color)', alignItems: 'center' }}>
           <input
             type="date"
-            max={format(new Date(), 'yyyy-MM-dd')}
+            max={today}
             value={usageDate}
-            onChange={(e) => setUsageDate(e.target.value)}
+            onChange={(e) => setDate(e.target.value)}
             style={{ width: '110px', padding: '4px 6px', fontSize: '0.8rem', borderRadius: '4px', border: '1px solid var(--border-color)' }}
             autoFocus
           />
@@ -205,7 +205,7 @@ export const BenefitItem: React.FC<BenefitItemProps> = ({
           <MinimalButton onClick={handleAdd} color={STATUS_COLORS.SUCCESS} title="Confirm">
             <Check size={16} />
           </MinimalButton>
-          <MinimalButton onClick={() => setShowAddForm(false)} color={STATUS_COLORS.MUTED} title="Cancel">
+          <MinimalButton onClick={() => { setShowAddForm(false); resetDate(); setQuickAmount(''); setDescription(''); }} color={STATUS_COLORS.MUTED} title="Cancel">
             <CloseIcon size={16} />
           </MinimalButton>
         </div>

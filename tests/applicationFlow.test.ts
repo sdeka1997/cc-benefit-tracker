@@ -132,3 +132,37 @@ for (const conflict of [false, true]) {
     } finally { await unmount(); }
   });
 }
+
+test('opening a new redemption after midnight defaults to the refreshed tracker day', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-31T23:58:00') });
+  backing.clear();
+  browser.location.hash = '#cards';
+  const account = card('Business');
+  account.benefits = [{ id: 'coupon', name: 'Coupon', frequency: 'monthly', unit: '$',
+    totalAmount: 20, periodType: 'calendar', usedAmount: 0, category: 'Shopping', usages: [],
+    redemptionMode: 'single_use' }];
+  const fake = cloud();
+  fake.transport.observeWallet = (_, observe) => {
+    observe({ data: { cards: [account], settings: { showGlobalExpiryDate: false } },
+      fromCache: false, hasPendingWrites: false });
+    return () => {};
+  };
+  const { container, unmount } = await mount(fake.transport);
+  try {
+    t.mock.timers.tick(240000);
+    await act(async () => { browser.dispatchEvent(new browser.Event('focus')); });
+    const redeem = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Redeem');
+    assert.ok(redeem);
+    await act(async () => redeem.click());
+    const day = container.querySelector('input[type=date]')!;
+    assert.equal(day.value, '2027-01-01');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')!.set!.call(day, '2026-12-28');
+      day.dispatchEvent(new browser.Event('input', { bubbles: true }));
+    });
+    t.mock.timers.tick(86400000);
+    await act(async () => { browser.dispatchEvent(new browser.Event('focus')); });
+    assert.equal(day.max, '2027-01-02');
+    assert.equal(day.value, '2026-12-28');
+  } finally { await unmount(); }
+});

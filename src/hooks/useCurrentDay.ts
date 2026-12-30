@@ -18,3 +18,10 @@ export function useCurrentDay(clock = systemClock): string {
   }, [clock]);
   return day;
 }
+
+/** Follow the day on re-render until the user chooses a date, including clearing it. */
+export function useDraftDate() {
+  const [selected, setDate] = useState<string>();
+  const today = format(new Date(), 'yyyy-MM-dd');
+  return { today, date: selected ?? today, setDate, resetDate: () => setDate(undefined) };
+}

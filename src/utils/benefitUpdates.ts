@@ -3,7 +3,7 @@ import type { Benefit, CreditCard } from '../types/index';
 import { normalizeCard } from './migrationUtils';
 import { annualAwardPeriod, hasAnnualAward } from './annualAward';
 import { savedDate } from './dateUtils';
-import { validateUsageChanges } from './usageValidation';
+import { validateAccountWindowChange, validateUsageChanges } from './usageValidation';
 
 export interface BenefitUpdate { benefitId: string; updates: Partial<Benefit>; }
 export type BenefitUpdateHandler = (cardId: string, benefitId: string, updates: Partial<Benefit>, additional?: BenefitUpdate[]) => void;
@@ -41,5 +41,9 @@ export function applyBenefitUpdates(raw: CreditCard, changes: BenefitUpdate[]): 
     next.usedAmount = next.usages.reduce((sum, usage) => sum + usage.amount, 0);
     return next;
   });
-  return { ...card, benefits };
+  const updated = { ...card, benefits };
+  if (changes.some(({ updates }) => updates.expirationDate !== undefined || updates.isExpirationSet !== undefined)) {
+    validateAccountWindowChange(card, updated);
+  }
+  return updated;
 }

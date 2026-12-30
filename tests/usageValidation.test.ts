@@ -1,3 +1,8 @@
+import { normalizeCard } from '../src/utils/migrationUtils.ts';
+import { applyBenefitUpdates } from '../src/utils/benefitUpdates.ts';
+import { mergeSyncState, SyncConflictError } from '../src/utils/syncMerge.ts';
+import { calculateBenefitMetrics } from '../src/utils/benefitMetrics.ts';
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateBenefitUsage } from '../src/utils/usageValidation.ts';
@@ -45,4 +50,47 @@ test('closure stops recurring benefits but preserves actually issued certificate
   const b=certificate(); validateBenefitUsage({...card(b),closedDate:'2026-10-01'},b,1,'2026-12-30',now);
   const recurring={...b,requiresIssuance:false};
   assert.throws(()=>validateBenefitUsage({...card(recurring),closedDate:'2026-10-01'},recurring,1,'2026-12-30',now));
+});
+
+function legacyTravelCredit(expirationDate = '2026-08-19') {
+  return normalizeCard({ ...card({
+    id: 'travel', name: 'Travel Credit', totalAmount: 300, usedAmount: 0, unit: '$',
+    isExpirationSet: true, expirationDate, usages: [], frequency: 'anniversary',
+    periodType: 'rolling', category: 'Travel Credit', resetIntervalMonths: 12,
+  }), templateId: 'cap1-venture-x' });
+}
+function spendTravel(account: CreditCard, date: string) {
+  const usages = account.benefits.find(item => item.id === 'travel')!.usages;
+  return applyBenefitUpdates(account, [{ benefitId: 'travel',
+    updates: { usages: [...usages, { id: date, amount: 300, date, description: 'Trip' }] } }]);
+}
+function changeEnd(account: CreditCard, expirationDate = '2026-08-21') {
+  return applyBenefitUpdates(account, [{ benefitId: 'travel', updates: { isExpirationSet: true, expirationDate } }]);
+}
+test('changing an older reset date cannot combine two fully used annual periods', () => {
+  const first = spendTravel(legacyTravelCredit(), '2026-08-19');
+  const second = spendTravel(first, '2026-08-20');
+  assert.doesNotThrow(() => changeEnd(second, '2027-08-19'));
+  assert.throws(() => changeEnd(second), /over the limit/);
+});
+for (const localDateEdit of [true, false]) {
+  test(`concurrent travel credit redemption and reset edit must conflict, local date edit = ${localDateEdit}`, () => {
+    const state = (c: CreditCard) => ({ cards: [c], settings: { showGlobalExpiryDate: false } });
+    const first = spendTravel(legacyTravelCredit(), '2026-08-19');
+    const edit = state(changeEnd(first));
+    const redemption = state(spendTravel(first, '2026-08-20'));
+    assert.throws(() => mergeSyncState(state(first), localDateEdit ? edit : redemption,
+      localDateEdit ? redemption : edit), SyncConflictError);
+  });
+}
+test('without a usable reset date the tracker must withhold the allowance', () => {
+  for (const invalid of ['2026-02-30', '2026-02', '2026', '']) {
+    const account = legacyTravelCredit(invalid);
+    const b = account.benefits.find(item => item.id === 'travel')!;
+    assert.equal(calculateBenefitMetrics(b, undefined, now).remaining, 0);
+    assert.doesNotThrow(() => spendTravel(changeEnd(account), '2026-08-20'));
+  }
+});
+test('a malformed legacy end date cannot authorize a redemption', () => {
+  assert.throws(() => spendTravel(legacyTravelCredit('2026-02-30'), '2026-08-20'), /required dates/);
 });

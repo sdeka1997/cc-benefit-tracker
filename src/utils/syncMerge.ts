@@ -6,7 +6,7 @@ import { validateAccountWindowChange, validateUsageChanges } from './usageValida
 export interface SyncState { cards: CreditCard[]; settings: UserSettings; }
 export class SyncConflictError extends Error {
   paths: string[];
-  constructor(paths: string[]) { super('Conflicting changes were preserved for review.'); this.paths = paths; }
+  constructor(paths: string[], message = 'Conflicting changes were preserved for review.') { super(message); this.paths = paths; }
 }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const equal = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);

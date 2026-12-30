@@ -10,7 +10,8 @@ export function requireCompleteCheckpoint(storage: DeviceStorage) {
 
 interface Journal {
   uid: string;
-  remote: SyncState;
+  // Null preserves a known owner's device copy without inventing a merge base.
+  remote: SyncState | null;
   settings: UserSettings;
   cards?: CreditCard[];
   clearUpload?: boolean;
@@ -18,7 +19,8 @@ interface Journal {
 
 function finishCheckpoint(storage: DeviceStorage, { uid, settings, remote, clearUpload }: Journal) {
   storage.setItem(syncSettingsKey(uid), JSON.stringify(settings));
-  storage.setItem(syncBaseKey(uid), JSON.stringify(remote));
+  if (remote) storage.setItem(syncBaseKey(uid), JSON.stringify(remote));
+  else storage.removeItem(syncBaseKey(uid));
   storage.setItem(SYNC_OWNER_KEY, uid);
   storage.removeItem(pendingKey(uid));
   if (clearUpload) storage.removeItem(uploadKey(uid));
@@ -32,9 +34,9 @@ export function recoverCheckpoint(storage: DeviceStorage) {
   const journal: Journal = JSON.parse(raw);
   const owner = storage.getItem(SYNC_OWNER_KEY);
   if (!journal.uid || (owner && owner !== journal.uid) || typeof journal.settings?.showGlobalExpiryDate !== 'boolean'
-      || typeof journal.remote?.settings?.showGlobalExpiryDate !== 'boolean') throw new Error('Cannot verify the interrupted wallet save.');
-  assertWalletShape(journal.remote.cards);
-  const intended = journal.cards ?? journal.remote.cards;
+      || (journal.remote !== null && typeof journal.remote?.settings?.showGlobalExpiryDate !== 'boolean')) throw new Error('Cannot verify the interrupted wallet save.');
+  if (journal.remote) assertWalletShape(journal.remote.cards);
+  const intended = journal.cards ?? journal.remote?.cards;
   assertWalletShape(intended);
   // Cards are the first write. If interrupted before it, the old pair is still intact.
   const current = storage.getItem(WALLET_STORAGE_KEY);
@@ -83,11 +85,10 @@ export function readSyncBase(storage: DeviceStorage, uid: string): SyncState | n
 export function readDeviceCheckpoint(storage: DeviceStorage, uid: string) {
   if (storage.getItem(SYNC_OWNER_KEY) !== uid) return null;
   const raw = storage.getItem(WALLET_STORAGE_KEY);
-  const base = readSyncBase(storage, uid);
-  if (!raw || !base) return null;
+  if (raw === null) return null;
   const cards: unknown = JSON.parse(raw);
   assertWalletShape(cards);
-  return { cards, base };
+  return { cards, base: readSyncBase(storage, uid) };
 }
 
 /** A fresh hook's default is not an edit to the last acknowledged preference. */
@@ -151,11 +152,11 @@ export function readPendingWallet(storage: DeviceStorage, uid: string) {
   const raw = storage.getItem(pendingKey(uid));
   if (raw === null) return null;
   const pending = JSON.parse(raw);
-  for (const state of [pending?.local, pending?.base]) {
+  for (const state of pending?.base === null ? [pending.local] : [pending?.local, pending?.base]) {
     assertWalletShape(state?.cards);
     if (typeof state.settings?.showGlobalExpiryDate !== 'boolean') throw new Error('Pending wallet settings are unreadable.');
   }
-  return pending as { local: SyncState; base: SyncState };
+  return pending as { local: SyncState; base: SyncState | null };
 }
 
 /** Never acknowledge a remote baseline until its merged device copy is durable. */
@@ -163,7 +164,7 @@ export function persistSyncCheckpoint({ storage, uid, local, remote, saveCards, 
   storage: DeviceStorage;
   uid: string;
   local: SyncState;
-  remote: SyncState;
+  remote: SyncState | null;
   clearUpload: boolean;
   saveCards: (cards: CreditCard[]) => void;
   publishLocal: (state: SyncState) => void;
@@ -176,7 +177,7 @@ export function persistSyncCheckpoint({ storage, uid, local, remote, saveCards, 
     storage.removeItem(SYNC_OWNER_KEY);
   }
   const journal: Journal = { uid, remote, settings: local.settings, clearUpload };
-  if (JSON.stringify(local.cards) !== JSON.stringify(remote.cards)) journal.cards = local.cards;
+  if (!remote || JSON.stringify(local.cards) !== JSON.stringify(remote.cards)) journal.cards = local.cards;
   storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
   try {
     saveCards(local.cards);

@@ -227,7 +227,7 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
         </div>
       </div>}
       {storageError && <div className="sync-review" role="alert">{storageError}</div>}
-      {syncError && <div className="sync-review" role="alert"><p>{conflict ? 'Changes conflict with another device. Cloud data has not been overwritten; this device’s pending copy is preserved.' : syncError}</p><div className="wallet-editor-actions">{walletReady && <button className="btn btn-outline" onClick={downloadDeviceCopy}>Download this device’s copy</button>}{conflict ? <button className="btn btn-outline" onClick={useCloudCopy}>Use cloud copy</button> : <button className="btn btn-outline" onClick={retrySync}>Retry sync</button>}</div></div>}
+      {syncError && <div className="sync-review" role="alert"><p>{syncError}</p><div className="wallet-editor-actions">{walletReady && <button className="btn btn-outline" onClick={downloadDeviceCopy}>Download this device’s copy</button>}{conflict ? <button className="btn btn-outline" onClick={useCloudCopy}>Use cloud copy</button> : <button className="btn btn-outline" onClick={retrySync}>Retry sync</button>}</div></div>}
       <Fragment key={user?.uid}>{renderContent()}</Fragment>
 
       {isModalOpen && walletReady && (

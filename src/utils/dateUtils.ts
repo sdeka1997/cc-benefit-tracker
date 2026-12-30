@@ -10,17 +10,25 @@ export function savedDate(value?: string): Date | null {
 }
 const intervalMonths = (benefit: Benefit) => Number.isInteger(benefit.resetIntervalMonths) && benefit.resetIntervalMonths! > 0 ? benefit.resetIntervalMonths! : null;
 
+/** The account date starts a period. A confirmed legacy deadline ends one. */
+export function creditAnchor(benefit: Benefit) {
+  const start = savedDate(benefit.accountAnniversary);
+  if (start) return { date: start, isEnd: false };
+  // parseISO also accepts a bare year or month, which has no known reset day.
+  const deadline = benefit.expirationDate;
+  if (!benefit.isExpirationSet || !deadline || !/^\d{4}-\d{2}-\d{2}(?:$|T| )/.test(deadline)) return null;
+  const end = savedDate(deadline);
+  return end ? { date: end, isEnd: true } : null;
+}
+
 function creditPeriod(benefit: Benefit, now: Date) {
-  const anchor = savedDate(benefit.accountAnniversary);
-  // Old recurring records may have an explicit period-end anchor. Preserve it,
-  // but never fall back to a fee date or today's date.
-  const legacyEnd = benefit.isExpirationSet ? savedDate(benefit.expirationDate) : null;
-  if (!anchor && !legacyEnd) return null;
+  const anchor = creditAnchor(benefit);
+  if (!anchor) return null;
   const months = intervalMonths(benefit) ?? 12;
-  const origin = startOfDay(anchor ?? legacyEnd!);
+  const origin = startOfDay(anchor.date);
   // An opening date is the first eligible day. A saved expiration is the
   // last eligible day. Shift each occurrence independently for leap years.
-  const boundary = (offset: number) => addDays(addMonths(origin, offset), anchor ? 0 : 1);
+  const boundary = (offset: number) => addDays(addMonths(origin, offset), anchor.isEnd ? 1 : 0);
   let offset = Math.floor(differenceInCalendarMonths(now, origin) / months) * months;
   if (boundary(offset) > now) offset -= months;
   return { start: boundary(offset), end: subDays(boundary(offset + months), 1) };
