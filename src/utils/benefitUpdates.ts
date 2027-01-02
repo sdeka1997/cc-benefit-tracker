@@ -43,7 +43,7 @@ export function applyBenefitUpdates(raw: CreditCard, changes: BenefitUpdate[]): 
         next.annualAwardPeriodStart = start;
       }
     }
-    if (updates.usages || updates.expirationDate) validateUsageChanges(card, benefit, next);
+    if (updates.usages || updates.expirationDate || updates.totalAmount !== undefined) validateUsageChanges(card, benefit, next);
     next.usedAmount = next.usages.reduce((sum, usage) => sum + usage.amount, 0);
     return next;
   });

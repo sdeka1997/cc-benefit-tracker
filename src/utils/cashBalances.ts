@@ -24,6 +24,22 @@ export function cashSummary(grants: Benefit[], date = new Date()) {
   };
 }
 
+export function cashExpiryGroups(grants: Benefit[], byMonth = false) {
+  const groups = new Map<string, Benefit[]>();
+  for (const grant of grants) {
+    const expiry = grant.isExpirationSet ? grant.expirationDate?.slice(0, byMonth ? 7 : 10) ?? '' : '';
+    const key = expiry || grant.id;
+    const group = groups.get(key);
+    if (group) group.push(grant);
+    else groups.set(key, [grant]);
+  }
+  return [...groups.values()].sort(([a], [b]) => (a.expirationDate ?? '').localeCompare(b.expirationDate ?? ''));
+}
+
+export function cashForExpiryMonth(grants: Benefit[], month: string, today: Date) {
+  return grants.filter(grant => !grant.isHidden && grant.expirationDate?.slice(0, 7) === month && cashAvailableOn(grant, today));
+}
+
 export function trackedPerkCount(benefits: Benefit[]): number {
   return benefits.filter(benefit => !isBiltCash(benefit)).length + Number(benefits.some(isBiltCash));
 }

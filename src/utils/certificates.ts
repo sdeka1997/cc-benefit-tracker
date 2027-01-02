@@ -10,7 +10,7 @@ export function createWelcomeCertificates(input: WelcomeCertificateInput): Benef
   const type = input.type ?? 'free_night';
   if (!Object.hasOwn(CERTIFICATE_TYPES, type)) throw new Error('Choose a supported certificate type.');
   if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > ENTRY_LIMITS.certificates || (type === 'free_night' && (!Number.isInteger(input.pointLimit) || !input.pointLimit || input.pointLimit < 1)) || !feeDateToISO(input.expirationDate)) throw new Error('Enter a valid quantity, point limit and expiration date.');
-  if (type === 'bilt_cash' && (!input.amount || !Number.isFinite(input.amount) || input.amount <= 0 || input.quantity !== 1 || !input.issueDate || !feeDateToISO(input.issueDate))) throw new Error('Enter the amount and issue date of the Bilt Cash received.');
+  if (type === 'bilt_cash' && (!input.amount || !Number.isFinite(input.amount) || input.amount <= 0 || input.quantity !== 1)) throw new Error('Enter a positive Bilt Cash amount.');
   if (input.issueDate && (!feeDateToISO(input.issueDate) || input.issueDate > input.expirationDate)) throw new Error('Issuance must be on or before expiration.');
   const definition = CERTIFICATE_TYPES[type];
   return Array.from({ length: input.quantity }, () => ({

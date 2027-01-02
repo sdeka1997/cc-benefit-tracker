@@ -12,7 +12,7 @@ import { BenefitItem } from './BenefitItem';
 import { getStatusColor } from '../utils/dateUtils';
 import { calculateBenefitMetrics } from '../utils/benefitMetrics';
 import { benefitDateNeeded } from '../utils/benefitRules';
-import type { WelcomeCertificateInput } from '../utils/certificates';
+import type { SetCashBalance } from '../utils/cashBalanceUpdates';
 import type { GroupedBenefits, AnnualFeeEntry } from '../utils/groupingUtils';
 
 interface BenefitGroupProps {
@@ -27,7 +27,7 @@ interface BenefitGroupProps {
   onAddUsage: (cardId: string, bId: string, amt: number, desc: string, date: string) => void;
   onDeleteUsage: (cardId: string, bId: string, uId: string) => void;
   onUpdateBenefit: BenefitUpdateHandler;
-  onAddCertificates?: (id: string, input: WelcomeCertificateInput) => void;
+  onSetCashBalance?: SetCashBalance;
 }
 
 export const BenefitGroup: React.FC<BenefitGroupProps> = ({
@@ -42,7 +42,7 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
   onAddUsage,
   onDeleteUsage,
   onUpdateBenefit,
-  onAddCertificates
+  onSetCashBalance
 }) => {
   const groupName = groupKey.includes('|') ? groupKey.slice(groupKey.indexOf('|') + 1) : groupKey;
 
@@ -57,7 +57,7 @@ export const BenefitGroup: React.FC<BenefitGroupProps> = ({
 
   const renderBenefits = (items: GroupedBenefits[string]) => certificateDisplayItems(items).map(item => item.kind === 'certificates'
     ? <CertificateGroupCard key={item.key} certificates={item.certificates} onAddUsage={onAddUsage} onDeleteUsage={onDeleteUsage} onUpdateBenefit={onUpdateBenefit} />
-    : item.kind === 'cash' ? <CashBalanceCard key={item.key} grants={item.grants} scope={isByExpiry ? 'expiry' : 'all'} onUpdateBenefit={onUpdateBenefit} onAddCash={onAddCertificates ? input => onAddCertificates(item.grants[0].cardId, input) : undefined} />
+    : item.kind === 'cash' ? <CashBalanceCard key={item.key} grants={item.grants} scope={isByExpiry ? 'expiry' : 'all'} onUpdateBenefit={onUpdateBenefit} onSetCashBalance={onSetCashBalance ? (month, amount) => onSetCashBalance(item.grants[0].cardId, month, amount) : undefined} />
     : <BenefitCard key={`${item.benefit.cardId}:${item.benefit.id}`} b={item.benefit} showGlobalExpiryDate={showGlobalExpiryDate} onToggleExpiry={onToggleExpiry} onAddUsage={onAddUsage} onDeleteUsage={onDeleteUsage} onUpdateBenefit={onUpdateBenefit} />);
 
   const feeCards = annualFees?.map(fee => <AnnualFeeCard

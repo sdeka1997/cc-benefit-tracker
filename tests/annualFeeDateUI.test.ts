@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Window } from 'happy-dom';
 import { createElement, act, useEffect } from 'react';
-import { addDays, format } from 'date-fns';
+import { addDays, addMonths, endOfMonth, format } from 'date-fns';
 import type { CreditCard } from '../src/types/index.ts';
 
 const browser = new Window({ url: 'http://localhost:5173/' });
@@ -131,10 +131,10 @@ test('wallet date editors save only the named account, keep order, and cancel wi
 function BenefitDashboard({ mode }: { mode: 'expiry' | 'category' | 'card' }) {
   const state = useCreditCards();
   const group = mode === 'expiry' ? groupBenefitsByExpiry : mode === 'category' ? groupBenefitsByCategory : groupBenefitsByCard;
-  return createElement('div', null, createElement(CashEntryCards, {cards: state.cards, onAddCertificates: state.addCertificates, onUpdateBenefit: state.updateBenefit}), Object.entries(group(state.cards)).map(([groupKey, benefits]) => createElement(BenefitGroup, {
+  return createElement('div', null, mode !== 'expiry' && createElement(CashEntryCards, {cards: state.cards, onSetCashBalance: state.setCashBalance, onUpdateBenefit: state.updateBenefit}), Object.entries(group(state.cards)).map(([groupKey, benefits]) => createElement(BenefitGroup, {
     key: groupKey, groupKey, benefits, isCollapsed: false, onToggle: () => {},
     isByExpiry: mode === 'expiry', showGlobalExpiryDate: true, onToggleExpiry: () => {},
-    onAddUsage: state.addUsage, onDeleteUsage: state.deleteUsage, onUpdateBenefit: state.updateBenefit, onAddCertificates: state.addCertificates,
+    onAddUsage: state.addUsage, onDeleteUsage: state.deleteUsage, onUpdateBenefit: state.updateBenefit, onSetCashBalance: state.setCashBalance,
   })));
 }
 
@@ -392,20 +392,38 @@ test('Bilt plan and cash issuance save through the wallet without changing accou
     assert.equal(latest[0].details?.lastFour, '2222');
     assert.equal(latest[0].details?.notes, 'Preserve');
     assert.equal(Object.values(groupBenefitsByExpiry(latest)).flat().length, 0);
-    assert.ok(![...row('Palladium').querySelectorAll('button')].some(button => button.textContent?.trim() === 'Record cash'));
+    assert.ok(![...row('Palladium').querySelectorAll('button')].some(button => button.textContent?.trim() === '+ Add month'));
     await act(async () => root.render(createElement(BenefitDashboard, {mode: 'card'})));
-    await click(button(container, 'Record cash'));
-    const cashForm = container.querySelector('.certificate-add-form')!;
-    await fillControl(cashForm.querySelector('input[type="number"]'), '600');
-    await fillControl(cashForm.querySelector('input[type="date"]'), format(new Date(), 'yyyy-MM-dd'));
+    await click(button(container, '+ Add month'));
+    const cashForm = container.querySelector('.cash-balance-form')!;
+    const expiry = endOfMonth(addMonths(new Date(), 12));
+    await fillControl(cashForm.querySelector('input[min][max]'), format(expiry, 'yyyy'));
+    await fillControl(cashForm.querySelector('select'), format(expiry, 'MM'));
+    await fillControl(cashForm.querySelector('[aria-label="Balance shown in Bilt"]'), '600');
     await act(async () => cashForm.dispatchEvent(new browser.Event('submit', { bubbles: true, cancelable: true })));
     const savedCard = (JSON.parse(browser.localStorage.getItem('cc-benefit-tracker:cards')!) as CreditCard[])[0];
     const cash = savedCard.benefits.find(b => b.name === 'Bilt Cash')!;
     assert.equal(cash.totalAmount, 600);
     assert.equal(cash.requiresIssuance, true);
-    assert.ok(cash.expirationDate?.endsWith('-31') || cash.expirationDate?.endsWith('-30') || cash.expirationDate?.includes('-02-'));
+    assert.equal(cash.expirationDate, format(expiry, 'yyyy-MM-dd'));
+    assert.equal(cash.issueDate, undefined);
     assert.equal(Object.values(groupBenefitsByExpiry([savedCard])).flat().length, 1);
   } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('existing and new Strata Elite accounts show the Admirals Club allowance separately from the title', () => {
+  const template = PREPOPULATED_CARDS.find(c => c.id === 'citi-strata-elite')!;
+  const [card] = createCardAccounts(template, 1);
+  const passes = card.benefits.find(benefit => benefit.catalogBenefitId === 'admirals-club-passes')!;
+  assert.equal(passes.name, 'Admirals Club Passes');
+  assert.equal(passes.totalAmount, 4);
+  const usage = { id: 'pass-use', amount: 1, date: format(new Date(), 'yyyy-MM-dd'), description: 'Lounge visit' };
+  passes.name = '4 Admirals Club Passes';
+  passes.usages = [usage];
+  const saved = normalizeCard(card).benefits.find(benefit => benefit.id === passes.id)!;
+  assert.equal(saved.name, 'Admirals Club Passes');
+  assert.equal(saved.totalAmount, 4);
+  assert.deepEqual(saved.usages, [usage]);
 });
 
 test('partial DoorDash redemption consumes the coupon and deleting the entry restores it', async () => {
@@ -468,11 +486,12 @@ test('monthly Bilt Cash renders once in the wallet and all benefit views, with F
     assert.equal(walletCard.querySelectorAll('.cash-balance-card').length, 0);
     const cashBadges = [...walletCard.querySelectorAll('button.badge')].filter(b => b.textContent?.includes('Bilt Cash'));
     assert.equal(cashBadges.length, 0);
-    for (const control of ['Redeem cash', 'Monthly balances', 'Hide from tracker', 'Record cash']) assert.ok(![...walletCard.querySelectorAll('button, summary')].some(element => element.textContent?.trim().startsWith(control)), control);
+    for (const control of ['Redeem cash', 'Monthly balances', 'Hide from tracker', '+ Add month']) assert.ok(![...walletCard.querySelectorAll('button, summary')].some(element => element.textContent?.trim().startsWith(control)), control);
     await act(async () => root.render(createElement(BenefitDashboard, {mode: 'card'})));
     const cash = container.querySelector('.cash-balance-card')!;
     assert.ok(cash.textContent?.includes('$66.00'));
-    assert.equal(cash.querySelectorAll('tbody tr').length, 11);
+    const monthCount = new Set(grants.map(grant => grant.expirationDate?.slice(0, 7))).size;
+    assert.equal(cash.querySelectorAll('tbody tr').length, monthCount);
     await click(button(cash, 'Redeem cash'));
     await fillControl(cash.querySelector('.cash-redemption-form input[type="number"]'), '3.50');
     await act(async () => cash.querySelector('form.cash-redemption-form')!.dispatchEvent(new browser.Event('submit', {bubbles: true, cancelable: true})));
@@ -492,8 +511,57 @@ test('monthly Bilt Cash renders once in the wallet and all benefit views, with F
         assert.ok(![...container.querySelectorAll('button')].some(button=>button.textContent?.trim()==='Redeem cash'));
         assert.equal(container.querySelectorAll('a[href="#cards"]').length,3);
       }
-      assert.equal(container.querySelectorAll('.cash-monthly-balances tbody tr').length, 11, mode);
+      assert.equal(container.querySelectorAll('.cash-monthly-balances tbody tr').length, mode === 'expiry' ? 11 : monthCount, mode);
     }
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test('Bilt Cash sets the exact amount shown for an expiration month and retains redemption history', async () => {
+  browser.localStorage.clear();
+  const card = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1)[0];
+  const previousMonthEnd = endOfMonth(addMonths(new Date(), -1));
+  const receivedOn = format(previousMonthEnd, 'yyyy-MM-dd');
+  const expiry = endOfMonth(addMonths(previousMonthEnd, 12));
+  const [monthly] = createWelcomeCertificates({ type: 'bilt_cash', quantity: 1, amount: 10.63, issueDate: receivedOn, expirationDate: format(expiry, 'yyyy-MM-dd') });
+  const [sameMonth] = createWelcomeCertificates({ type: 'bilt_cash', quantity: 1, amount: 2.49, issueDate: receivedOn, expirationDate: format(addDays(expiry, -5), 'yyyy-MM-dd') });
+  const [otherExpiry] = createWelcomeCertificates({ type: 'bilt_cash', quantity: 1, amount: 20, issueDate: receivedOn, expirationDate: format(addDays(expiry, 10), 'yyyy-MM-dd') });
+  const usage = { id: 'existing-redemption', amount: 3, date: receivedOn, description: 'Travel' };
+  card.benefits.push({ ...monthly, issueDate: undefined, earnedMonth: receivedOn.slice(0, 7), usedAmount: 3, usages: [usage] }, sameMonth, otherExpiry);
+  browser.localStorage.setItem('cc-benefit-tracker:cards', JSON.stringify([card]));
+  const container = browser.document.createElement('div'); browser.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLDivElement);
+  const rows = () => [...container.querySelectorAll('.cash-monthly-balances tbody tr')];
+  const saveBalance = async (amount: string) => {
+    const form = container.querySelector('.cash-balance-form')!;
+    await fillControl(form.querySelector('input[type="number"]'), amount);
+    await act(async () => form.dispatchEvent(new browser.Event('submit', { bubbles: true, cancelable: true })));
+  };
+  const balanceButton = () => rows()[0].querySelector('button[aria-label^="Set balance for"]');
+  const stored = () => (JSON.parse(browser.localStorage.getItem('cc-benefit-tracker:cards')!) as CreditCard[])[0];
+  try {
+    await act(async () => root.render(createElement(BenefitDashboard, { mode: 'card' })));
+    assert.equal(rows().length, 2);
+    assert.equal(rows()[0].querySelectorAll('.cash-expiry-button').length, 2);
+    assert.equal(balanceButton()?.textContent, '$10.12');
+    await click(balanceButton());
+    const form = rows()[0].querySelector('.cash-balance-form')!;
+    assert.equal((form.querySelector('input[type="number"]') as HTMLInputElement)?.value, '10.12');
+    await saveBalance('13.20');
+    assert.equal(balanceButton()?.textContent, '$13.20');
+    assert.match(container.querySelector('.cash-balance-card .benefit-tile-balance')?.textContent ?? '', /\$33\.20/);
+
+    await act(async () => root.render(createElement(BenefitDashboard, { mode: 'card', key: 'reload' })));
+    assert.equal(balanceButton()?.textContent, '$13.20');
+    const beforeRepeat = browser.localStorage.getItem('cc-benefit-tracker:cards');
+    await click(balanceButton());
+    await saveBalance('13.20');
+    assert.equal(browser.localStorage.getItem('cc-benefit-tracker:cards'), beforeRepeat);
+    await click(balanceButton());
+    await saveBalance('0');
+    assert.equal(balanceButton()?.textContent, '$0.00');
+    assert.deepEqual(stored().benefits.find(b => b.id === monthly.id)?.usages, [usage]);
+    assert.equal(stored().benefits.find(b => b.id === monthly.id)?.totalAmount, 3);
+    assert.equal(stored().benefits.find(b => b.id === otherExpiry.id)?.totalAmount, 20);
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
 
@@ -845,7 +913,7 @@ test('hidden Bilt balances can be restored and do not block new cash entry', asy
   const root = createRoot(container as unknown as HTMLDivElement);
   try {
     await act(async () => root.render(createElement(BenefitDashboard, {mode:'card'})));
-    assert.ok(button(container, 'Record cash'));
+    assert.ok(button(container, '+ Add month'));
     assert.doesNotMatch(container.textContent!, /\$15\.00/);
     await act(async () => root.render(createElement(Wallet)));
     await click(button(row('Bilt Palladium'), 'View details'));
@@ -972,8 +1040,8 @@ test('editing an anniversary cannot combine two fully used travel credits into o
 test('an expired cash grant stays editable beside an active grant without inflating balances', async () => {
   const [card] = createCardAccounts(PREPOPULATED_CARDS.find(c => c.id === 'bilt-palladium')!, 1);
   const day = (offset: number) => format(addDays(new Date(), offset), 'yyyy-MM-dd');
-  for (const amount of [40, 50]) card.benefits.push(...createWelcomeCertificates({
-    type: 'bilt_cash', quantity: 1, amount, issueDate: day(-20), expirationDate: day(20),
+  for (const [amount, expiryOffset] of [[40, 20], [50, 21]]) card.benefits.push(...createWelcomeCertificates({
+    type: 'bilt_cash', quantity: 1, amount, issueDate: day(-20), expirationDate: day(expiryOffset),
   }));
   const key = 'cc-benefit-tracker:cards';
   browser.localStorage.clear();
@@ -995,8 +1063,9 @@ test('an expired cash grant stays editable beside an active grant without inflat
     assert.equal(container.querySelectorAll('.cash-expiry-button').length, 2);
     assert.match(container.querySelector('.cash-balance-card')!.textContent!, /Expired/);
     assert.match(container.querySelector('.cash-balance-card .benefit-tile-balance')!.textContent!, /\$50\.00/);
-    await edit(day(20));
+    await edit(day(21));
     assert.match(container.querySelector('.cash-balance-card .benefit-tile-balance')!.textContent!, /\$90\.00/);
+    assert.equal(container.querySelectorAll('.cash-expiry-button').length, 1);
     const saved: CreditCard = JSON.parse(browser.localStorage.getItem(key)!)[0];
     assert.deepEqual(saved.benefits.map(b => b.id), card.benefits.map(b => b.id));
   } finally { await act(async () => root.unmount()); container.remove(); }

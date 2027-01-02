@@ -5,6 +5,8 @@ import type { Benefit, CreditCard, DataReviewIssue, ResetFrequency } from '../ty
 import { PREPOPULATED_CARDS } from '../data/prepopulatedCards';
 import { withAccountBenefitRules } from './benefitRules';
 import { catalogConfiguration, reconcileConfiguration } from './catalogConfiguration';
+import { BENEFIT_NAMES } from '../constants';
+import { isBiltCash } from './cashBalances';
 
 const CALENDAR_FREQUENCIES = new Set(['monthly', 'quarterly', 'semi_annually', 'annually']);
 
@@ -33,10 +35,17 @@ export const normalizeCard = (card: CreditCard): CreditCard => {
   const issues: DataReviewIssue[] = [];
   const annualFeeDate = card.annualFeeDate || legacy.anniversaryDate || '';
   const confirmed = !!annualFeeDate && (card.isAnnualFeeDateSet ?? legacy.isAnniversarySet ?? true);
-  const stored = (card.benefits ?? []).map(benefit => normalizeBenefit((card.dataSchemaVersion ?? 0) < WALLET_SCHEMA_VERSION ? legacyCatalogMetadata(card.templateId || card.id, benefit) : benefit));
+  const isLegacy = (card.dataSchemaVersion ?? 0) < WALLET_SCHEMA_VERSION;
+  const stored = (card.benefits ?? []).map(benefit => {
+    const saved = normalizeBenefit(isLegacy ? legacyCatalogMetadata(card.templateId || card.id, benefit) : benefit);
+    if (template?.id === 'citi-strata-elite' && !saved.isCustom && saved.name === '4 Admirals Club Passes' &&
+        (saved.catalogBenefitId === 'admirals-club-passes' || (isLegacy && !saved.catalogBenefitId))) {
+      return { ...saved, name: BENEFIT_NAMES.ADMIRALS_CLUB_PASSES };
+    }
+    return saved;
+  });
   const matched = new Set<Benefit>();
   const result: Benefit[] = [];
-  const isLegacy = (card.dataSchemaVersion ?? 0) < WALLET_SCHEMA_VERSION;
   if (template) for (const published of template.benefits) {
     const candidates = stored.filter(benefit => !benefit.isCustom && !(benefit.requiresIssuance && !benefit.manualOnly) && (
       benefit.catalogBenefitId ? benefit.catalogBenefitId === published.catalogBenefitId
@@ -78,7 +87,7 @@ export const normalizeCard = (card: CreditCard): CreditCard => {
     if (!RESET_FREQUENCIES.includes(benefit.frequency)) issues.push({code:'unknown-frequency',benefitId:benefit.id,message:`${benefit.name}: confirm its reset schedule. The saved schedule is unchanged.`});
     if (benefit.frequency === 'interval' && (!Number.isInteger(benefit.resetIntervalMonths) || benefit.resetIntervalMonths! <= 0)) issues.push({code:'invalid-interval',benefitId:benefit.id,message:`${benefit.name}: confirm its reimbursement interval.`});
     if (new Set(benefit.usages.map(usage=>usage.id)).size !== benefit.usages.length) issues.push({code:'duplicate-usage-id',benefitId:benefit.id,message:`${benefit.name}: some history entries share an identifier. They are preserved; resolve the duplicate before editing.`});
-    if (!Number.isFinite(benefit.totalAmount) || benefit.totalAmount <= 0) issues.push({code:'invalid-allowance',benefitId:benefit.id,message:`${benefit.name}: the saved allowance is invalid. Enter the actual allowance.`});
+    if (!Number.isFinite(benefit.totalAmount) || benefit.totalAmount < 0 || (benefit.totalAmount === 0 && !isBiltCash(benefit))) issues.push({code:'invalid-allowance',benefitId:benefit.id,message:`${benefit.name}: the saved allowance is invalid. Enter the actual allowance.`});
     for (const [label,value] of [['issuance',benefit.issueDate],['expiration',benefit.expirationDate]] as const) if (value && !savedDate(value)) issues.push({code:'invalid-benefit-date',benefitId:benefit.id,message:`${benefit.name}: its saved ${label} date needs review.`});
     if (benefit.requiresIssuance && !benefit.certificateType && benefit.unit !== '$' && !benefit.cashCreditType) issues.push({code:'unknown-award-type',benefitId:benefit.id,message:`${benefit.name}: confirm its award type before grouping it with other certificates.`});
     const expiry=benefit.requiresIssuance && benefit.isExpirationSet ? savedDate(benefit.expirationDate) : null, issued=savedDate(benefit.issueDate) ?? savedDate(benefit.annualAwardPeriodStart);

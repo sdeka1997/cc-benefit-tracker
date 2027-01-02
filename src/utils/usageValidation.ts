@@ -7,6 +7,7 @@ import type { Benefit, CreditCard } from '../types/index';
 import { creditAnchor, getPeriodEndDate, getPeriodStartDate, savedDate } from './dateUtils';
 import { benefitDateNeeded, withAccountBenefitRules } from './benefitRules';
 import { isBenefitAvailable } from './cardStatus';
+import { isBiltCash } from './cashBalances';
 
 function outsideAccountWindow(card: CreditCard, benefit: Benefit, day: Date) {
   if (isBeforeOpening(card, day)) return 'The redemption date is before this account or award was available.';
@@ -115,6 +116,10 @@ function periodLimitError(benefit: Benefit, day: Date, amount: number) {
 
 /** Local edits and sync merges must enforce the same limits without revalidating unrelated legacy history. */
 export function validateUsageChanges(card: CreditCard, before: Benefit | undefined, next: Benefit): void {
+  if (before && isBiltCash(next) && next.totalAmount < before.totalAmount) {
+    const used = next.usages.reduce((cents, usage) => cents + (Number.isFinite(usage.amount) && usage.amount > 0 ? Math.round(usage.amount * 100) : 0), 0);
+    if (used > Math.round(next.totalAmount * 100)) throw new Error('This balance change would leave recorded Bilt Cash redemptions uncovered.');
+  }
   const previous = new Map((before?.usages ?? []).map(usage => [usage.id, usage]));
   if (previous.size !== (before?.usages?.length ?? 0) || new Set(next.usages.map(usage => usage.id)).size !== next.usages.length) {
     throw new Error('Review duplicate history entries before editing this benefit.');
