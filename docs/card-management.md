@@ -48,7 +48,7 @@ The collapsed wallet summary exposes View details. Edit card appears only inside
 
 Edit card stores opening date and fee posting date separately. Opening date normally defines the account anniversary; “Different account anniversary?” exposes an optional override for issuer-specific timing such as Bilt's billing-cycle-based anniversary. Missing account dates do not borrow the fee date and do not count toward dashboard availability. A confirmed benefit-specific expiration remains authoritative.
 
-Edit card on Palladium also exposes the legacy/refreshed Bilt benefit selection. A refreshed effective date ends hotel allowances at the transition while preserving history; an unselected account keeps existing tracking. Record Bilt Cash actually received using the wallet action. Each grant has a separate balance and expiration; the form suggests month-end 12 months after receipt. Hotel use is a redemption of that cash, not a second free allowance.
+Edit card on Palladium also exposes the legacy/refreshed Bilt benefit selection. A refreshed effective date ends hotel allowances at the transition while preserving history. An unselected account keeps existing tracking. Record hotel purchases paid with Bilt Cash through Redeem cash.
 
 Single-use delivery coupons show Redeem and become used after one positive redemption, retaining the actual dollars saved. Deleting the usage restores the coupon. Strata and Bilt hotel benefits both remain dollar balances: Citi's detailed terms preserve a partially used hotel balance for another qualifying booking. Benefit rules and offer deadlines appear in expandable details; no mandatory membership setup blocks current tracking.
 
@@ -68,6 +68,6 @@ See the [catalog audit](catalog-benefit-audit-2026-12-29.md) for all 16 product 
 
 ## Bilt Cash monthly balances
 
-Bilt Cash is one displayed perk per card account. My Wallet shows only a standard perk badge with its available balance and the same visibility toggle as other perks. Cash redemption, monthly balances, expiration editing, redemption history and recording received cash live in benefit views only. A cash-entry card is available there even before the first grant or after all visible grants expire. The tracker summary shows unexpired cash remaining and the amount/expiration of the next balance due to expire. Expanding Monthly balances shows each earning month, remaining amount and editable expiration. When only a monthly earning total is known, `earnedMonth` records YYYY-MM without inventing an issuance day.
+Bilt Cash is one displayed perk per card account. My Wallet shows a standard perk badge with its available balance and a visibility toggle. In the benefit views, expand Monthly balances to see the amount remaining for each expiration month. Click an amount to enter the total shown in Bilt, or choose Add month to enter a new balance. New balances expire at month-end by default. Click a saved expiration date to edit it.
 
 Stored grants remain independent so expiration and usage are accurate. Redeeming from the combined balance allocates cents to the earliest-expiring available grants first. The resulting usage records share a redemption ID; one Undo restores all allocations for that redemption. Expired/not-yet-issued grants cannot fund a redemption. Grouping does not merge grants across accounts or rewrite their IDs or history.

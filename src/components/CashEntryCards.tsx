@@ -2,16 +2,16 @@ import { isCardClosed, isBeforeOpening } from '../utils/accountDates';
 import type { BenefitUpdateHandler } from '../utils/benefitUpdates';
 import { getCardReference } from '../data/cardDetails';
 import type { CreditCard } from '../types/index';
-import type { WelcomeCertificateInput } from '../utils/certificates';
+import type { SetCashBalance } from '../utils/cashBalanceUpdates';
 import { isBiltCash } from '../utils/cashBalances';
 import { isBenefitAvailable } from '../utils/cardStatus';
 import { getCardTitle } from '../utils/stringUtils';
 import { CashBalanceCard } from './CashBalanceCard';
 
 /** Keep cash entry available before the first grant and after the last grant expires. */
-export function CashEntryCards({ cards, onAddCertificates, onUpdateBenefit }: {
+export function CashEntryCards({ cards, onSetCashBalance, onUpdateBenefit }: {
   cards: CreditCard[];
-  onAddCertificates: (id: string, input: WelcomeCertificateInput) => void;
+  onSetCashBalance: SetCashBalance;
   onUpdateBenefit: BenefitUpdateHandler;
 }) {
   const unlisted = cards.filter(card => {
@@ -25,6 +25,6 @@ export function CashEntryCards({ cards, onAddCertificates, onUpdateBenefit }: {
     const cashHistory = card.benefits.filter(isBiltCash);
     const grants = cashHistory.filter(grant => !grant.isHidden).map(grant => ({...grant, cardId: card.id, cashHistory}));
     return <CashBalanceCard key={card.id} account={{name: getCardTitle(card), lastFour: card.details?.lastFour}}
-      grants={grants} onUpdateBenefit={onUpdateBenefit} onAddCash={isCardClosed(card) ? undefined : input => onAddCertificates(card.id, input)} />;
+      grants={grants} onUpdateBenefit={onUpdateBenefit} onSetCashBalance={(month, amount) => onSetCashBalance(card.id, month, amount)} />;
   })}</div>;
 }

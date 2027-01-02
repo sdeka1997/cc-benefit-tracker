@@ -22,7 +22,7 @@ export const BENEFIT_NAMES = {
   INSTACART_CREDIT: 'Instacart Credit',
   SPLURGE_CREDIT: 'Splurge Credit',
   BLACKLANE_CREDIT: 'Blacklane Credit',
-  ADMIRALS_CLUB_PASSES: '4 Admirals Club Passes',
+  ADMIRALS_CLUB_PASSES: 'Admirals Club Passes',
   ALASKA_LOUNGE_PASSES: 'Alaska Lounge Passes',
   ALASKA_WIFI_PASSES: 'Alaska Inflight Wi-Fi Passes',
 } as const;

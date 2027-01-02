@@ -9,6 +9,7 @@ import { useLocalStorage } from './useLocalStorage';
 import type { CreditCard, BenefitUsage } from '../types/index';
 import { createWelcomeCertificates } from '../utils/certificates';
 import type { WelcomeCertificateInput } from '../utils/certificates';
+import { setCashBalanceForMonth } from '../utils/cashBalanceUpdates';
 import { feeDateToISO, withAnnualFeeDate } from '../utils/annualFeeDate';
 import { normalizeCard } from '../utils/migrationUtils';
 import { validateAccountWindowChange } from '../utils/usageValidation';
@@ -131,6 +132,9 @@ export const useCreditCards = () => {
     addUsage,
     updateBenefit,
     deleteUsage,
+    setCashBalance: (cardId: string, month: string, amount: number) => {
+      setStoredCards(previous => updateAccount(previous, cardId, card => setCashBalanceForMonth(card, month, amount)));
+    },
     addCertificates: (cardId: string, input: WelcomeCertificateInput) => {
       const certificates = createWelcomeCertificates(input);
       setStoredCards(previous => updateAccount(previous, cardId, card => ({ ...card, benefits: [...card.benefits, ...certificates] })));

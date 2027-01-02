@@ -31,6 +31,7 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
     addUsage,
     deleteUsage,
     addCertificates,
+    setCashBalance,
     updateBenefit
   } = useCreditCards();
 
@@ -158,7 +159,7 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
           })
       : Object.keys(groupedBenefits);
 
-    return <>{activeTab !== TABS.EXPIRING && <CashEntryCards cards={cards} onAddCertificates={addCertificates} onUpdateBenefit={updateBenefit} />}{allGroupKeys.map(groupKey => (
+    return <>{activeTab !== TABS.EXPIRING && <CashEntryCards cards={cards} onSetCashBalance={setCashBalance} onUpdateBenefit={updateBenefit} />}{allGroupKeys.map(groupKey => (
       <BenefitGroup
         key={groupKey}
         groupKey={groupKey}
@@ -172,7 +173,7 @@ function App({ transport }: { transport?: CloudSyncTransport } = {}) {
         onAddUsage={addUsage}
         onDeleteUsage={deleteUsage}
         onUpdateBenefit={updateBenefit}
-        onAddCertificates={addCertificates}
+        onSetCashBalance={setCashBalance}
       />
     ))}</>;
   };
